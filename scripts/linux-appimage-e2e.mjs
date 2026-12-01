@@ -122,7 +122,7 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   pastePath(path);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
-  if (xdo("getactivewindow") !== mainWindow) xdo("key", "Return");
+  if (xdo("getwindowfocus") !== mainWindow) xdo("key", "Return");
   await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000);
 }
 
@@ -179,7 +179,9 @@ try {
   if (process.env.LOFILOOP_LAUNCH_ONLY === "1") {
     results.native_fuse_launch_smoke = true;
   } else {
-  const mainWindow = xdo("getactivewindow");
+  // Query X11 input focus directly. Xvfb runners do not necessarily start a
+  // window manager, so the EWMH-based getactivewindow command is unavailable.
+  const mainWindow = xdo("getwindowfocus");
   await chooseNativePath(driver, '[data-testid="video-picker"]', join(fixtureDir, "video with audio.mp4"), mainWindow);
   await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("320×240"), 20_000);
   await chooseNativePath(driver, '[data-testid="audio-picker"]', join(fixtureDir, "track 1.wav"), mainWindow);
@@ -220,7 +222,7 @@ try {
   await driver.findElement(By.css('[data-testid="tab-merge"]')).click();
   await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("Gabung lagu"), 10_000);
   results.merge_page_loaded = true;
-  const mergeWindow = xdo("getactivewindow");
+  const mergeWindow = xdo("getwindowfocus");
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 1.wav"), mergeWindow);
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 2.m4a"), mergeWindow);
   const mergeBody = driver.findElement(By.css("body"));
@@ -235,7 +237,7 @@ try {
   pastePath(outputRoot);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
-  if (xdo("getactivewindow") !== mergeWindow) xdo("key", "Return");
+  if (xdo("getwindowfocus") !== mergeWindow) xdo("key", "Return");
   const mergeOutput = join(outputRoot, "gabungan_2_lagu.m4a");
   await driver.wait(async () => {
     try {
