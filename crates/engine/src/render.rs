@@ -481,10 +481,14 @@ fn mux(
         (Some(user_audio), AudioPolicy::Duck) => {
             ctx.step("mencampur suara video dengan audio user, audio user diturunkan saat video bersuara");
             args.extend([
+                "-stream_loop".into(),
+                "-1".into(),
+                "-i".into(),
+                video_info.path.clone(),
                 "-i".into(),
                 user_audio.clone(),
                 "-filter_complex".into(),
-                "[0:a]volume=0.9[v];[1:a]volume=0.8,sidechaincompress=threshold=0.05:ratio=8:attack=20:release=400[u];[v][u]amix=inputs=2:duration=shortest[a]".into(),
+                "[1:a:0]volume=0.9,asplit=2[video_mix][video_sidechain];[2:a:0]volume=0.8[background];[background][video_sidechain]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=400[ducked];[video_mix][ducked]amix=inputs=2:duration=shortest[a]".into(),
                 "-map".into(),
                 "0:v".into(),
                 "-map".into(),

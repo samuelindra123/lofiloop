@@ -75,11 +75,14 @@ verify() {
 run_render() {
   local name="$1" video="$2" duration="$3" output="$fixtures/$1.mp4"
   shift 3
-  /usr/bin/time -v -o "$reports/$name.time.txt" "$cli" \
+  if ! /usr/bin/time -v -o "$reports/$name.time.txt" "$cli" \
     --video "$video" --duration "$duration" --loop 3.5 \
     --video-xfade 0.5 --audio-xfade 0.5 --audio-fade 1 \
     --bitrate 500k --audio-bitrate 128k --lufs -14 \
-    --output "$output" "$@" > "$reports/$name.log" 2>&1
+    --output "$output" "$@" > "$reports/$name.log" 2>&1; then
+    cat "$reports/$name.log" >&2
+    return 1
+  fi
   printf '%s\n' "$output"
 }
 
