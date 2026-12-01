@@ -335,13 +335,15 @@ try {
     try {
       await access(mergeOutput);
       return (await driver.executeScript(
-        "return document.querySelector('.summary')?.innerText.includes('Waktu proses') ?? false",
+        "return Array.from(document.querySelectorAll('.summary')).some((item) => item.innerText.includes('Waktu proses'))",
       ));
     } catch {
       return false;
     }
   }, 120_000);
-  const mergeUi = await driver.executeScript("return document.querySelector('.summary')?.innerText || ''");
+  const mergeUi = await driver.executeScript(
+    "return Array.from(document.querySelectorAll('.summary')).map((item) => item.innerText).find((text) => text.includes('Waktu proses')) || ''",
+  );
   if (!mergeUi.includes("48000 Hz · 2 kanal")) throw new Error("desktop merge UI reported an unexpected output format");
   const mergeValidation = validateMedia(mergeOutput, { duration: 8, video: "absent", audio: "required" });
   results.media.push({ operation: "desktop audio merge from UI", validation: mergeValidation });
