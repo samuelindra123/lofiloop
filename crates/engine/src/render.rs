@@ -501,15 +501,24 @@ fn mux(
             // Keep, atau tidak ada audio pengguna, atau video memang bisu.
             if video_info.has_audio {
                 ctx.step("mempertahankan suara asli video");
+                // Unit video sengaja dibuat tanpa audio agar tetap bisa diulang dengan
+                // stream copy. Ambil audio dari video sumber sebagai input terpisah dan
+                // ulangi hanya stream audio sampai durasi target.
                 args.extend([
+                    "-stream_loop".into(),
+                    "-1".into(),
+                    "-i".into(),
+                    video_info.path.clone(),
                     "-map".into(),
                     "0:v".into(),
                     "-map".into(),
-                    "0:a?".into(),
+                    "1:a:0".into(),
                     "-c:v".into(),
                     "copy".into(),
                     "-c:a".into(),
-                    "copy".into(),
+                    "aac".into(),
+                    "-b:a".into(),
+                    "192k".into(),
                 ]);
             } else {
                 ctx.step("hasil tanpa audio (video bisu dan tidak ada audio user)");
