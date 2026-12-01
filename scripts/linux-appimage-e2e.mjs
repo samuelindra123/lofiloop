@@ -121,13 +121,10 @@ function xdo(...args) {
   return result.stdout.trim();
 }
 
-function pastePath(path) {
-  phase("copying selected fixture path to X11 clipboard");
-  const result = spawnSync("xclip", ["-selection", "clipboard"], { env, input: path, encoding: "utf8", timeout: 5_000 });
-  if (result.status !== 0) {
-    throw new Error(`xclip could not copy a dialog path: ${result.error?.message || result.stderr || result.stdout}`);
-  }
-  xdo("key", "ctrl+v");
+function typePath(path) {
+  phase("typing fixture path into the GTK location field");
+  xdo("key", "ctrl+a");
+  xdo("type", "--clearmodifiers", "--delay", "1", path);
 }
 
 async function chooseNativePath(driver, selector, path, mainWindow) {
@@ -137,7 +134,7 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   await new Promise((resolve) => setTimeout(resolve, 500));
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
-  pastePath(path);
+  typePath(path);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
   const focusedWindow = xdo("getwindowfocus");
@@ -272,7 +269,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 500));
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
-  pastePath(outputRoot);
+  typePath(outputRoot);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
   if (xdo("getwindowfocus") !== mergeWindow) xdo("key", "Return");

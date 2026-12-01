@@ -99,7 +99,7 @@ jobs:
             build-essential ca-certificates curl file g++ gpg git libayatana-appindicator3-dev \
             libfuse2 libgtk-3-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev libxkbcommon-dev librsvg2-dev \
             nasm openbox patchelf pkg-config python3 python3-numpy webkit2gtk-driver \
-            wget xauth xclip xdg-utils xdotool xz-utils xvfb yasm dbus-x11
+            wget xauth xdg-utils xdotool xz-utils xvfb yasm dbus-x11
           mkdir -p "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
           cd "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
           apt-get source x264=2:0.163.3060+git5db6aa6-2build1
