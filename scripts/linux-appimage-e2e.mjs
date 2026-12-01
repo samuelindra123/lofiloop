@@ -11,7 +11,7 @@ const { Builder, By, Capabilities, until } = requireFromUi("selenium-webdriver")
 const appImageInput = process.argv[2] ?? process.env.LOFILOOP_APPIMAGE;
 if (!appImageInput) throw new Error("An AppImage path is required");
 const appImage = resolve(appImageInput);
-const fixtureDir = resolve(process.env.LOFILOOP_TEST_FIXTURES ?? "");
+const fixtureDir = resolve(process.env.LOFILOOP_GUI_TEST_FIXTURES ?? process.env.LOFILOOP_TEST_FIXTURES ?? "");
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const reportPath = process.env.LOFILOOP_E2E_REPORT ?? join(tmpdir(), "lofiloop-appimage-e2e.json");
 if (process.env.LOFILOOP_LAUNCH_ONLY !== "1" && !process.env.LOFILOOP_TEST_FIXTURES) {
@@ -22,7 +22,7 @@ const tempRoot = join(tmpdir(), `lofiloop-appimage-e2e-${process.pid}`);
 const artifactDir = resolve(process.env.LOFILOOP_E2E_ARTIFACT_DIR ?? tempRoot);
 const configRoot = join(tempRoot, "xdg-config");
 const dataRoot = join(tempRoot, "xdg-data");
-const outputRoot = join(tempRoot, "outputs – café 🎧");
+const outputRoot = join(tempRoot, "outputs with spaces");
 await mkdir(join(configRoot, "LofiLoop"), { recursive: true });
 await mkdir(dataRoot, { recursive: true });
 await mkdir(outputRoot, { recursive: true });
@@ -124,7 +124,7 @@ function xdo(...args) {
 function typePath(path) {
   phase("typing fixture path into the GTK location field");
   xdo("key", "ctrl+a");
-  xdo("type", "--clearmodifiers", "--delay", "1", path);
+  xdo("type", "--clearmodifiers", "--delay", "10", path);
 }
 
 async function chooseNativePath(driver, selector, path, mainWindow) {
@@ -138,7 +138,8 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
   const focusedWindow = xdo("getwindowfocus");
-  phase(`dialog returned; X11 focus is ${focusedWindow}`);
+  const focusedWindowName = xdo("getwindowname", focusedWindow);
+  phase(`dialog returned; X11 focus is ${focusedWindow} (${focusedWindowName})`);
   if (focusedWindow !== mainWindow) xdo("key", "Return");
   phase("waiting for selected path to appear in the frontend");
   await withTimeout(

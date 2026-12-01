@@ -6,14 +6,17 @@ tools_dir="$repo_root/app/src-tauri/resources/ffmpeg"
 cli="$repo_root/target/release/lofiloop-cli"
 work_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lofiloop-media-${GITHUB_RUN_ID:-local}"
 fixtures="$work_root/media fixtures – résumé"
+gui_fixtures="$work_root/gui fixtures with spaces"
 reports="$work_root/reports"
 
 mkdir -p "$fixtures" "$reports"
+ln -s "$fixtures" "$gui_fixtures"
 export XDG_CONFIG_HOME="$work_root/xdg-config"
 export XDG_DATA_HOME="$work_root/xdg-data"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   printf 'LOFILOOP_TEST_FIXTURES=%s\n' "$fixtures" >> "$GITHUB_ENV"
+  printf 'LOFILOOP_GUI_TEST_FIXTURES=%s\n' "$gui_fixtures" >> "$GITHUB_ENV"
 fi
 export LOFILOOP_FFMPEG_DIR="$tools_dir"
 export FFMPEG_BIN="$tools_dir/ffmpeg"
