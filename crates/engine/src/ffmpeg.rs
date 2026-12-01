@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{Error, Result};
 use crate::proc::{command, command_str};
@@ -33,6 +34,9 @@ impl Ffmpeg {
         if let Some(ff) = Self::from_env() {
             return Ok(ff);
         }
+        if let Some(ff) = Self::from_bundled_env() {
+            return Ok(ff);
+        }
         if let Some(ff) = Self::from_app_dirs() {
             return Ok(ff);
         }
@@ -57,7 +61,13 @@ impl Ffmpeg {
         Self::from_dir(std::path::Path::new(&dir)).ok()
     }
 
-    /// Folder ffmpeg bawaan aplikasi: di sebelah exe, atau folder data hasil unduhan.
+    /// Resource directory resolved by Tauri from the active AppImage mount or bundle.
+    fn from_bundled_env() -> Option<Self> {
+        let dir = std::env::var_os("LOFILOOP_BUNDLED_FFMPEG_DIR")?;
+        Self::from_dir(Path::new(&dir)).ok()
+    }
+
+    /// Folder FFmpeg bawaan aplikasi: di sebelah executable atau folder data.
     fn from_app_dirs() -> Option<Self> {
         if let Ok(exe) = std::env::current_exe() {
             if let Some(root) = exe.parent() {
@@ -134,10 +144,10 @@ impl Ffmpeg {
     pub fn from_dir(dir: &Path) -> Result<Self> {
         let ffmpeg = dir.join(ffmpeg_exe());
         let ffprobe = dir.join(ffprobe_exe());
-        if !ffmpeg.is_file() {
+        if !is_executable(&ffmpeg) {
             return Err(Error::FfmpegMissing(ffmpeg));
         }
-        if !ffprobe.is_file() {
+        if !is_executable(&ffprobe) {
             return Err(Error::FfmpegMissing(ffprobe));
         }
         Ok(Self { ffmpeg, ffprobe })
@@ -145,23 +155,65 @@ impl Ffmpeg {
 
     /// Jalankan ffmpeg. Gagal kalau exit code bukan 0.
     pub fn run(&self, args: &[String], label: &str) -> Result<String> {
-        let out = command(&self.ffmpeg)
+        self.run_cancellable(args, label, None)
+    }
+
+    /// Jalankan ffmpeg sambil membaca stderr dan memeriksa permintaan pembatalan.
+    pub fn run_cancellable(
+        &self,
+        args: &[String],
+        label: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String> {
+        let mut child = command(&self.ffmpeg)
             .args(args)
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| Error::Spawn {
                 program: self.ffmpeg.display().to_string(),
                 source: e,
             })?;
-        if !out.status.success() {
-            let tail = tail_of(&out.stderr);
+        let stderr = child.stderr.take();
+        let stderr_reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut stream) = stderr {
+                let _ = std::io::Read::read_to_end(&mut stream, &mut bytes);
+            }
+            bytes
+        });
+
+        let status = loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stderr_reader.join();
+                return Err(Error::Invalid("pekerjaan dibatalkan".into()));
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(source) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    return Err(Error::Spawn {
+                        program: self.ffmpeg.display().to_string(),
+                        source,
+                    });
+                }
+            }
+        };
+        let stderr = stderr_reader.join().unwrap_or_default();
+        if !status.success() {
             return Err(Error::FfmpegFailed {
                 label: label.to_string(),
-                code: out.status.code(),
-                tail,
+                code: status.code(),
+                tail: tail_of(&stderr),
             });
         }
-        Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+        Ok(String::from_utf8_lossy(&stderr).into_owned())
     }
 
     /// Jalankan ffmpeg sambil melaporkan kemajuan nyata dari dalam proses.
@@ -180,6 +232,20 @@ impl Ffmpeg {
         base: f64,
         span: f64,
         report: &dyn Fn(f64),
+    ) -> Result<()> {
+        self.run_with_progress_cancellable(args, label, expected_s, base, span, report, None)
+    }
+
+    /// Same as [`Self::run_with_progress`], with active child-process cancellation.
+    pub fn run_with_progress_cancellable(
+        &self,
+        args: &[String],
+        label: &str,
+        expected_s: f64,
+        base: f64,
+        span: f64,
+        report: &dyn Fn(f64),
+        cancel: Option<&AtomicBool>,
     ) -> Result<()> {
         let mut full: Vec<String> = args.to_vec();
         // -progress harus ditulis sebelum output supaya berlaku untuk seluruh proses.
@@ -223,17 +289,47 @@ impl Ffmpeg {
             }
         });
 
+        let stderr = child.stderr.take();
+        let stderr_reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut stream) = stderr {
+                let _ = std::io::Read::read_to_end(&mut stream, &mut bytes);
+            }
+            bytes
+        });
+
         // Denyut berkala: pakai kemajuan terakhir yang diketahui, sehingga bar tetap
         // bergerak walau ffmpeg belum mengirim laporan baru.
         let started = std::time::Instant::now();
         let mut last_seen = 0.0f64;
         let mut last_value = -1.0f64;
-        loop {
+        let status = loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                let _ = stderr_reader.join();
+                return Err(Error::Invalid("pekerjaan dibatalkan".into()));
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {}
+                Err(source) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(Error::Spawn {
+                        program: self.ffmpeg.display().to_string(),
+                        source,
+                    });
+                }
+            }
             // Tunggu laporan ffmpeg, tapi tidak lebih dari setengah detik supaya
             // denyut waktu tetap berjalan.
-            match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+            match rx.recv_timeout(std::time::Duration::from_millis(200)) {
                 Ok(seconds) => last_seen = seconds,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             if expected_s > 0.0 {
@@ -252,27 +348,14 @@ impl Ffmpeg {
                     report(value);
                 }
             }
-        }
+        };
         let _ = reader.join();
-
-        let status = child.wait().map_err(|e| Error::Spawn {
-            program: self.ffmpeg.display().to_string(),
-            source: e,
-        })?;
-        let stderr_text = child
-            .stderr
-            .take()
-            .map(|mut s| {
-                let mut buf = String::new();
-                let _ = std::io::Read::read_to_string(&mut s, &mut buf);
-                buf
-            })
-            .unwrap_or_default();
+        let stderr_text = stderr_reader.join().unwrap_or_default();
         if !status.success() {
             return Err(Error::FfmpegFailed {
                 label: label.to_string(),
                 code: status.code(),
-                tail: tail_of(stderr_text.as_bytes()),
+                tail: tail_of(&stderr_text),
             });
         }
         report((base + span).clamp(0.0, 1.0));
@@ -365,15 +448,34 @@ impl Ffmpeg {
             .unwrap_or(false)
     }
 
-    /// Nama encoder video terbaik yang tersedia: QSV kalau ada, kalau tidak libx264.
-    ///
-    /// Catatan penting: **jangan** pakai ini sebagai default. Pengukuran Fase 2 menunjukkan
-    /// unit loop yang di-encode `h264_qsv` menghasilkan lompatan di sambungan (rasio metrik
-    /// 1,73) sementara `libx264` dengan argumen sama menghasilkan 1,38–1,22. Encode
-    /// hardware di UHD 605 tampaknya menaruh artefak di frame pertama tiap GOP, dan karena
-    /// setiap pengulangan dimulai dari keyframe, artefak itu berulang tepat di sambungan.
+    /// Probe the encoder with a real frame so callers can avoid selecting a hardware
+    /// encoder that is listed by FFmpeg but cannot initialize on this machine.
+    pub fn can_encode_h264_qsv(&self) -> bool {
+        self.run(
+            &[
+                "-hide_banner".into(),
+                "-loglevel".into(),
+                "error".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "testsrc2=s=320x180:r=25:d=0.5".into(),
+                "-frames:v".into(),
+                "1".into(),
+                "-c:v".into(),
+                "h264_qsv".into(),
+                "-f".into(),
+                "null".into(),
+                "-".into(),
+            ],
+            "uji inisialisasi h264_qsv",
+        )
+        .is_ok()
+    }
+
+    /// Nama encoder video hardware hanya jika satu frame uji berhasil diinisialisasi.
     pub fn available_video_encoder(&self) -> VideoEncoder {
-        if self.has_encoder("h264_qsv") {
+        if self.can_encode_h264_qsv() {
             VideoEncoder::Qsv
         } else {
             VideoEncoder::X264
@@ -453,10 +555,74 @@ fn ffprobe_exe() -> &'static str {
     }
 }
 
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// Beberapa baris terakhir stderr, untuk pesan error yang berguna.
 fn tail_of(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let start = lines.len().saturating_sub(4);
     lines[start..].join(" | ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("lofiloop-ffmpeg-{label}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn from_dir_rejects_missing_ffprobe() {
+        let root = test_dir("missing-probe");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let ffmpeg = root.join(ffmpeg_exe());
+        std::fs::write(&ffmpeg, b"placeholder").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(matches!(
+            Ffmpeg::from_dir(&root),
+            Err(Error::FfmpegMissing(_))
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn from_dir_rejects_binaries_without_execute_permission() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = test_dir("not-executable");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for name in [ffmpeg_exe(), ffprobe_exe()] {
+            let path = root.join(name);
+            std::fs::write(&path, b"placeholder").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert!(matches!(
+            Ffmpeg::from_dir(&root),
+            Err(Error::FfmpegMissing(_))
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

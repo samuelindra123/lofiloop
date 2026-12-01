@@ -28,7 +28,7 @@ impl std::fmt::Display for Error {
             Error::FfmpegMissing(p) => write!(
                 f,
                 "ffmpeg/ffprobe tidak ditemukan di {}.\nPasang FFmpeg dan tambahkan ke PATH, \
-                 atau set LOFILOOP_FFMPEG_DIR ke folder berisi ffmpeg.exe.",
+                 atau set LOFILOOP_FFMPEG_DIR ke folder berisi ffmpeg dan ffprobe.",
                 p.display()
             ),
             Error::Spawn { program, source } => write!(f, "gagal menjalankan {program}: {source}"),

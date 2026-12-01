@@ -162,10 +162,9 @@ const kelompok = [
 
     <h3>Encoder perangkat keras lebih cepat, tetapi sambungannya lebih kasar</h3>
     <p>
-      Mode <code>hardware</code> memakai h264_qsv yang memanfaatkan unit grafis, dan itu
-      jauh lebih cepat pada mesin yang mendukungnya. Konsekuensinya, sambungan loop-nya
-      terukur lebih kasar daripada libx264. Kalau hasilnya untuk tontonan, pakai
-      <code>quality</code>.
+      Mode <code>hardware</code> hanya tersedia pada Windows jika encoder QSV ada dan
+      lulus uji inisialisasi. Linux memakai jalur software <code>libx264</code>; jika QSV
+      gagal dijalankan di Windows, LofiLoop kembali ke <code>libx264</code>.
     </p>
 
     <h3>Pembatalan tidak langsung menghentikan semuanya</h3>

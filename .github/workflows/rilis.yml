@@ -1,128 +1,339 @@
 name: Rilis
 
-# Membuat rilis setiap kali tag versi didorong, misalnya:
-#   git tag v0.1.1
-#   git push origin v0.1.1
-#
-# Seluruh build berjalan di runner GitHub. Tidak ada yang perlu dibangun di komputer
-# pengembang. Alurnya: uji dulu, baru bangun, baru terbitkan.
 on:
   push:
     tags: ['v*']
-  # Tombol "Run workflow" di tab Actions, untuk mencoba tanpa membuat tag.
-  # Hasilnya disimpan sebagai artifact, bukan rilis, supaya tidak ada rilis sampah.
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: rilis-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  uji:
-    name: Uji
+  validate:
+    name: Validasi tag, versi, dan ancestry main
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Verifikasi tag dan semua versi aplikasi
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            [[ "$GITHUB_REF" == refs/tags/v* ]]
+            version="${GITHUB_REF_NAME#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+            [[ "$(git rev-parse "$GITHUB_SHA^{commit}")" == "$GITHUB_SHA" ]]
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]] || {
+              echo 'Release-candidate dispatch must run from main.' >&2
+              exit 1
+            }
+            version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          fi
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          tauri_version="$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' app/src-tauri/tauri.conf.json | head -n 1)"
+          ui_version="$(node -p "require('./app/ui/package.json').version")"
+          website_version="$(node -p "require('./website/package.json').version")"
+          [[ "$version" == "$cargo_version" && "$version" == "$tauri_version" && "$version" == "$ui_version" && "$version" == "$website_version" ]]
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+              echo "Tagged commit $GITHUB_SHA is not contained in origin/main." >&2
+              exit 1
+            }
+          fi
+          printf 'Validated version %s at %s\n' "$version" "$GITHUB_SHA"
+
+  quality-gates:
+    name: CI lint, test, packaging, and desktop qualification
+    needs: [validate]
     uses: ./.github/workflows/uji.yml
 
-  bangun:
-    name: Bangun installer
+  windows-packages:
+    name: Build and validate Windows installer and portable ZIP
+    needs: [validate, quality-gates]
     runs-on: windows-latest
-    needs: [uji]
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Siapkan toolchain Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Siapkan Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
 
-      - name: Pasang dependensi frontend
+      - name: Install locked frontend dependencies
         working-directory: app/ui
         run: npm ci
 
-      - name: Pasang Inno Setup
+      - name: Build Windows desktop executable
+        shell: pwsh
+        run: ./scripts/build-app.ps1 -Release
+
+      - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
-      - name: Bangun aplikasi, installer, dan versi portabel
+      - name: Build installer and portable ZIP
         shell: pwsh
         run: |
-          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) { $iscc = 'C:\Program Files\Inno Setup 6\ISCC.exe' }
-          New-Item -ItemType Directory -Force -Path dist-installer | Out-Null
           ./scripts/build-installer.ps1 -SkipAppBuild
+          if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed: $LASTEXITCODE" }
 
-      - name: Catat berkas hasil
+      - name: Validate installer and portable ZIP contents
         shell: pwsh
-        run: Get-ChildItem dist-installer -File | Format-Table Name, Length -AutoSize
+        run: |
+          $version = (Select-String app/src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $installer = "dist-installer/LofiLoop-Setup-$version.exe"
+          $portable = "dist-installer/LofiLoop-$version-portable.zip"
+          if (-not (Test-Path $installer) -or (Get-Item $installer).Length -eq 0) { throw "Missing installer: $installer" }
+          if (-not (Test-Path $portable) -or (Get-Item $portable).Length -eq 0) { throw "Missing portable archive: $portable" }
+          $extract = Join-Path $env:RUNNER_TEMP 'lofiloop-portable-validation'
+          Expand-Archive -Path $portable -DestinationPath $extract -Force
+          foreach ($file in @('lofiloop-app.exe', 'ffmpeg/ffmpeg.exe', 'ffmpeg/ffprobe.exe', 'README.md', 'LICENSE')) {
+            if (-not (Test-Path (Join-Path $extract $file))) { throw "Portable package is missing $file" }
+          }
+          Get-Item $installer, $portable | Select-Object Name, Length | Format-Table -AutoSize
 
-      - name: Simpan installer dan versi portabel
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lofiloop-installer
+          name: lofiloop-windows-release-${{ github.run_id }}
           path: dist-installer/*
+          if-no-files-found: error
           retention-days: 30
 
-  terbitkan:
-    name: Terbitkan rilis
-    runs-on: ubuntu-latest
-    needs: [bangun]
-    if: startsWith(github.ref, 'refs/tags/v')
+  assemble:
+    name: Assemble and validate release payload
+    needs: [validate, quality-gates, windows-packages]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Ambil hasil build
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: lofiloop-installer
-          path: dist-installer
+          name: lofiloop-linux-validation-${{ github.run_id }}
+          path: qualified-linux
 
-      - name: Susun catatan rilis
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lofiloop-windows-release-${{ github.run_id }}
+          path: qualified-windows
+
+      - name: Validate, checksum, and prepare candidate payload
         shell: bash
         run: |
           set -euo pipefail
-          versi="${GITHUB_REF_NAME#v}"
-          {
-            echo "## LofiLoop $versi"
-            echo
-            echo "Unduh salah satu berkas di bawah."
-            echo
-            echo "| Berkas | Untuk siapa |"
-            echo "|---|---|"
-            echo "| \`LofiLoop-Setup-$versi.exe\` | Pemasang. Aplikasi dan FFmpeg dipasang sekaligus. |"
-            echo "| \`LofiLoop-$versi-portable.zip\` | Versi portabel. Ekstrak lalu jalankan, tanpa pemasangan. |"
-            echo
-            echo "Persyaratan: Windows 10 atau 11 (64-bit). Tidak perlu memasang Rust, Node, atau FFmpeg lebih dulu — semuanya sudah dibawa berkas di atas."
-            echo
-            echo "---"
-            echo
-            # Ambil bagian versi ini dari CHANGELOG, kalau ada.
-            if [ -f CHANGELOG.md ]; then
-              awk -v v="$versi" '
-                $0 ~ "^## \\[" v "\\]" { mulai = 1; next }
-                mulai && /^## \[/ { exit }
-                mulai { print }
-              ' CHANGELOG.md > catatan.md
-            fi
-            if [ -s catatan.md ]; then
-              cat catatan.md
-            else
-              echo "Lihat [CHANGELOG.md](CHANGELOG.md) untuk riwayat lengkap."
-            fi
-          } > release-notes.md
-          cat release-notes.md
+          version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          payload="$GITHUB_WORKSPACE/release-payload"
+          mkdir -p "$payload"
+          linux_appimage="qualified-linux/LofiLoop-$version-linux-x86_64.AppImage"
+          source_archive="qualified-linux/linux-multimedia-source.tar.xz"
+          windows_installer="qualified-windows/LofiLoop-Setup-$version.exe"
+          windows_portable="qualified-windows/LofiLoop-$version-portable.zip"
+          for file in "$linux_appimage" "$source_archive" "$windows_installer" "$windows_portable"; do
+            test -s "$file" || { echo "Missing or empty required asset: $file" >&2; exit 1; }
+          done
+          install -m 0755 "$linux_appimage" "$payload/$(basename "$linux_appimage")"
+          install -m 0644 "$source_archive" "$payload/linux-multimedia-source.tar.xz"
+          install -m 0644 "$windows_installer" "$payload/$(basename "$windows_installer")"
+          install -m 0644 "$windows_portable" "$payload/$(basename "$windows_portable")"
+          file "$payload/$(basename "$linux_appimage")" | tee "$payload/appimage-file.txt"
+          file "$payload/LofiLoop-Setup-$version.exe" | tee "$payload/windows-installer-file.txt"
+          tar -tJf "$payload/linux-multimedia-source.tar.xz" > "$payload/source-files.txt"
+          grep -q 'ffmpeg/COPYING.GPLv2' "$payload/source-files.txt"
+          chmod +x "$payload/$(basename "$linux_appimage")"
+          cat > "$payload/release-notes.md" <<EOF
+          ## LofiLoop $version
 
-      - name: Buat rilis
+          LofiLoop is now available as a Linux x86_64 AppImage, alongside the existing Windows installer and portable ZIP.
+
+          ### Linux AppImage
+
+          The AppImage embeds the Tauri desktop application and Svelte frontend, plus pinned FFmpeg/FFprobe tools built with libx264 and native AAC. No first-launch download is required.
+
+          ```sh
+          chmod +x LofiLoop-$version-linux-x86_64.AppImage
+          ./LofiLoop-$version-linux-x86_64.AppImage
+          ```
+
+          The qualified runtime baseline is Ubuntu 22.04 x86_64 with glibc 2.35 and WebKitGTK 4.1. Ubuntu 24.04 and Debian 13 are exercised as container runtime checks; those checks are not physical desktop qualification. If FUSE is unavailable, run the AppImage with `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+          ### Processing and licensing
+
+          Linux qualification covers deterministic video looping, audio merging, bundled tool discovery, cancellation, failure recovery, and operations through the packaged desktop application. The Linux FFmpeg build includes GPL-licensed libx264; notices are inside the AppImage and the corresponding FFmpeg/x264 source archive is attached.
+
+          Windows packages retain the existing Windows build and bundled FFmpeg behavior.
+
+          ### Checksums
+
+          Verify downloaded files with `sha256sum -c SHA256SUMS.txt`.
+
+          EOF
+          awk -v v="$version" '$0 ~ "^## \\[" v "\\]" { active=1; print; next } active && /^## \[/ { exit } active { print }' CHANGELOG.md >> "$payload/release-notes.md"
+          (cd "$payload" && sha256sum \
+            "LofiLoop-$version-linux-x86_64.AppImage" \
+            "LofiLoop-Setup-$version.exe" \
+            "LofiLoop-$version-portable.zip" \
+            linux-multimedia-source.tar.xz > SHA256SUMS.txt)
+          (cd "$payload" && sha256sum -c SHA256SUMS.txt)
+          sha256sum "$payload/LofiLoop-$version-linux-x86_64.AppImage" > "$payload/qualified-appimage-sha256.txt"
+          cat "$payload/release-notes.md"
+          cat "$payload/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lofiloop-release-payload-${{ github.run_id }}
+          path: release-payload/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish verified GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, quality-gates, windows-packages, assemble]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lofiloop-release-payload-${{ github.run_id }}
+          path: release-payload
+
+      - name: Recheck tag ancestry and payload checksums
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          git fetch origin main --tags
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          version="${GITHUB_REF_NAME#v}"
+          test "$version" = "$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          (cd release-payload && sha256sum -c SHA256SUMS.txt)
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && {
+            echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite it." >&2
+            exit 1
+          } || true
+          git tag -l "$GITHUB_REF_NAME" | grep -q . || {
+            echo "Expected pushed tag $GITHUB_REF_NAME was not found in the checkout." >&2
+            exit 1
+          }
+
+      - name: Publish release and immutable verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
+            "release-payload/LofiLoop-$version-linux-x86_64.AppImage" \
+            "release-payload/LofiLoop-Setup-$version.exe" \
+            "release-payload/LofiLoop-$version-portable.zip" \
+            release-payload/linux-multimedia-source.tar.xz \
+            release-payload/SHA256SUMS.txt \
+            --verify-tag \
             --title "LofiLoop ${GITHUB_REF_NAME#v}" \
-            --notes-file release-notes.md \
-            dist-installer/*
+            --notes-file release-payload/release-notes.md
+
+  public-artifact-verification:
+    name: Verify public AppImage download and checksum
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [publish]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lofiloop-release-payload-${{ github.run_id }}
+          path: qualified-payload
+
+      - name: Install AppImage runtime libraries for public smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libayatana-appindicator3-1 libfuse2 libgtk-3-0 libwebkit2gtk-4.1-0 libxdo3 librsvg2-2 xdg-utils xvfb dbus-x11
+
+      - name: Download the public release and verify the published AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,url,isDraft,isPrerelease,publishedAt,assets > public-release-metadata.json
+          jq -e --arg tag "$GITHUB_REF_NAME" \
+            '.tagName == $tag and .isDraft == false and .isPrerelease == false and .publishedAt != null' \
+            public-release-metadata.json >/dev/null
+          for expected in \
+            "LofiLoop-$version-linux-x86_64.AppImage" \
+            "LofiLoop-Setup-$version.exe" \
+            "LofiLoop-$version-portable.zip" \
+            linux-multimedia-source.tar.xz SHA256SUMS.txt; do
+            jq -e --arg name "$expected" '.assets[] | select(.name == $name and .size > 0)' \
+              public-release-metadata.json >/dev/null || {
+                echo "Public release is missing or has an empty required asset: $expected" >&2
+                exit 1
+              }
+          done
+          mkdir -p public-release
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir public-release
+          cd public-release
+          sha256sum -c SHA256SUMS.txt
+          appimage="LofiLoop-$version-linux-x86_64.AppImage"
+          test -s "$appimage"
+          public_hash="$(sha256sum "$appimage" | cut -d' ' -f1)"
+          qualified_hash="$(cut -d' ' -f1 ../qualified-payload/qualified-appimage-sha256.txt)"
+          [[ "$public_hash" == "$qualified_hash" ]]
+          chmod +x "$appimage"
+          file "$appimage" | tee public-appimage-file.txt
+          "./$appimage" --appimage-extract > extraction.log
+          root="$GITHUB_WORKSPACE/public-release/squashfs-root"
+          ffmpeg=$(find "$root" -type f -path '*/ffmpeg/ffmpeg' -print -quit)
+          ffprobe=$(find "$root" -type f -path '*/ffmpeg/ffprobe' -print -quit)
+          test -n "$ffmpeg" && test -n "$ffprobe"
+          "$ffmpeg" -hide_banner -version | tee ffmpeg-version.txt
+          "$ffprobe" -hide_banner -version | tee ffprobe-version.txt
+          ffmpeg_dependencies="$(ldd "$ffmpeg")"
+          if grep -q 'not found' <<<"$ffmpeg_dependencies"; then printf '%s\n' "$ffmpeg_dependencies"; exit 1; fi
+          set +e
+          LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            APPIMAGE_EXTRACT_AND_RUN=1 timeout -s TERM 20s xvfb-run -a dbus-run-session -- "./$appimage" \
+            > public-appimage-launch.log 2>&1
+          status=$?
+          set -e
+          if [[ "$status" -ne 124 && "$status" -ne 143 ]]; then
+            cat public-appimage-launch.log
+            exit 1
+          fi
+          printf 'Public AppImage downloaded, checksum verified, extracted, bundled tools launched, and desktop process stayed live for 20 seconds.\n'
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: lofiloop-public-release-smoke-${{ github.run_id }}
+          path: public-release/
+          if-no-files-found: warn
+          retention-days: 30

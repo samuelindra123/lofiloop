@@ -9,6 +9,61 @@ use crate::error::{Error, Result};
 /// Pelapor kemajuan: pesan untuk dibaca, dan pecahan 0..1 kalau tahapnya bisa diukur.
 pub type ProgressFn = Arc<dyn Fn(&str, Option<f64>) + Send + Sync>;
 
+/// A sibling path that keeps the output extension, so FFmpeg selects the same muxer.
+pub fn staged_output_path(output: &Path) -> PathBuf {
+    let name = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    let extension = output.extension().and_then(|s| s.to_str());
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let staged = match extension {
+        Some(ext) => format!(
+            ".{name}.lofiloop-{}-{nonce}.partial.{ext}",
+            std::process::id()
+        ),
+        None => format!(".{name}.lofiloop-{}-{nonce}.partial", std::process::id()),
+    };
+    output.with_file_name(staged)
+}
+
+/// Publish a complete staged output while preserving any previous output on failure.
+pub fn publish_output(staged: &Path, output: &Path) -> std::io::Result<()> {
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(staged, output)
+    }
+    #[cfg(windows)]
+    {
+        if !output.exists() {
+            return std::fs::rename(staged, output);
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let name = output.file_name().unwrap_or_default().to_string_lossy();
+        let backup = output.with_file_name(format!(
+            ".{name}.lofiloop-backup-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::rename(output, &backup)?;
+        match std::fs::rename(staged, output) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(backup);
+                Ok(())
+            }
+            Err(error) => {
+                let _ = std::fs::rename(backup, output);
+                Err(error)
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Ctx {
     pub work_dir: PathBuf,
@@ -62,6 +117,11 @@ impl Ctx {
 
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.cancel.clone()
+    }
+
+    /// Pembatalan untuk diteruskan ke proses FFmpeg yang sedang berjalan.
+    pub fn cancellation(&self) -> &AtomicBool {
+        &self.cancel
     }
 
     pub fn cancel(&self) {
@@ -198,5 +258,38 @@ mod tests {
         assert!(dir.join("unit_video.mp4").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staged_output_retains_muxer_extension() {
+        let path = staged_output_path(Path::new("hasil dengan spasi.mp4"));
+        assert_eq!(path.extension().and_then(|s| s.to_str()), Some("mp4"));
+        assert!(path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name.contains("lofiloop-") && name.contains("partial")));
+    }
+
+    #[test]
+    fn publish_output_replaces_only_after_staging_is_complete() {
+        let root = std::env::temp_dir().join(format!(
+            "lofiloop-publish-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let output = root.join("output.bin");
+        let staged = root.join("output.partial.bin");
+        std::fs::write(&output, b"old complete result").unwrap();
+        std::fs::write(&staged, b"new complete result").unwrap();
+
+        publish_output(&staged, &output).unwrap();
+
+        assert_eq!(std::fs::read(&output).unwrap(), b"new complete result");
+        assert!(!staged.exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

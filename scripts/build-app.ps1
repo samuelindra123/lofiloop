@@ -26,7 +26,9 @@ Push-Location (Join-Path $root 'app\src-tauri')
 try {
     $cliArgs = @('build', '--no-bundle')
     if (-not $Release) { $cliArgs += '--debug' }
-    & npx --yes '@tauri-apps/cli@2' @cliArgs
+    $tauri = Join-Path $root 'app\ui\node_modules\.bin\tauri.cmd'
+    if (-not (Test-Path $tauri)) { throw "Tauri CLI terkunci tidak ditemukan: $tauri" }
+    & $tauri @cliArgs
     if ($LASTEXITCODE -ne 0) { throw "build Tauri gagal (exit $LASTEXITCODE)" }
 } finally { Pop-Location }
 

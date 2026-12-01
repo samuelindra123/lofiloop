@@ -14,7 +14,7 @@
  * Kalau API tidak bisa dihubungi (tidak ada jaringan, atau jatah permintaan habis), skrip
  * tetap menghasilkan berkas yang sah, hanya tanpa tautan unduhan. Build tidak gagal.
  *
- * Jalankan dengan `--offline` untuk melewati GitHub sepenuhnya saat bekerja di lokal.
+ * Jalankan dengan `--offline` untuk mempertahankan daftar rilis terakhir tanpa meminta GitHub.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -227,7 +227,7 @@ function main() {
   }
 
   const teks = readFileSync(CHANGELOG, "utf8");
-  const versi = bacaChangelog(teks);
+  let versi = bacaChangelog(teks);
 
   if (versi.length === 0) {
     console.error("[versi] tidak ada versi yang terbaca dari CHANGELOG.md");
@@ -241,7 +241,27 @@ function main() {
     }
   }
 
-  const rilis = ambilRilis();
+  const rilisLangsung = ambilRilis();
+  let rilis = rilisLangsung;
+
+  // CHANGELOG boleh memuat kandidat rilis sebelum tag diterbitkan. Situs hanya
+  // menampilkan versi yang benar-benar ada pada daftar GitHub Releases; jika API
+  // tidak bisa diakses, pertahankan data terbit terakhir yang sudah tersimpan.
+  if (rilisLangsung.size > 0) {
+    versi = versi.filter((v) => rilisLangsung.has(v.tag));
+  } else if (existsSync(KELUARAN)) {
+    const tersimpan = JSON.parse(readFileSync(KELUARAN, "utf8"));
+    const versiTerbit = new Map((tersimpan.versi ?? []).map((v) => [v.tag, v]));
+    versi = versi.filter((v) => versiTerbit.has(v.tag));
+    rilis = new Map(
+      [...versiTerbit].map(([tag, v]) => [tag, { tautan: v.tautan_rilis, berkas: v.berkas ?? [] }]),
+    );
+  }
+
+  if (versi.length === 0) {
+    console.error("[versi] tidak ada versi terbit yang bisa ditampilkan");
+    process.exit(1);
+  }
 
   for (const v of versi) {
     const r = rilis.get(v.tag);

@@ -267,12 +267,11 @@
     return busy;
   }
 
-  /// Batalkan proses yang sedang berjalan. Backend memeriksa permintaan ini di antara
-  /// langkah-langkah, jadi pembatalan terjadi dalam beberapa detik, bukan seketika.
+  /// Hentikan proses FFmpeg yang sedang berjalan dan bersihkan keluaran parsial.
   export async function cancelMerge() {
     try {
       await invoke("cancel_job");
-      pushLog("permintaan batal dikirim, menunggu langkah saat ini selesai…");
+      pushLog("permintaan batal dikirim; proses FFmpeg dihentikan dan berkas parsial dibuang");
       progress = { text: "membatalkan…", fraction: null };
     } catch (err) {
       pushLog(`gagal membatalkan: ${err}`, "err");
@@ -287,7 +286,7 @@
       Urutan di sini menentukan urutan hasil. Seret untuk mengubah urutan.
     </div>
 
-    <button class="picker" onclick={addFiles} disabled={busy || reading}>
+    <button data-testid="merge-add-files" class="picker" onclick={addFiles} disabled={busy || reading}>
       <div class="glyph">➕</div>
       <div class="info">
         <div class="label">Tambah lagu</div>
@@ -382,7 +381,7 @@
   <div class="card wide">
     <h2>Gabungkan</h2>
     <div class="btn-row">
-      <button class="btn primary" onclick={startMerge} disabled={busy || tracks.length < 2}>
+      <button data-testid="merge-start" class="btn primary" onclick={startMerge} disabled={busy || tracks.length < 2}>
         {busy
           ? `${tracks.length} lagu sedang digabungkan…`
           : stats

@@ -1,0 +1,337 @@
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, writeFile, access } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const requireFromUi = createRequire(new URL("../app/ui/package.json", import.meta.url));
+const { Builder, By, Capabilities, until } = requireFromUi("selenium-webdriver");
+
+const appImageInput = process.argv[2] ?? process.env.LOFILOOP_APPIMAGE;
+if (!appImageInput) throw new Error("An AppImage path is required");
+const appImage = resolve(appImageInput);
+const fixtureDir = resolve(process.env.LOFILOOP_TEST_FIXTURES ?? "");
+const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const reportPath = process.env.LOFILOOP_E2E_REPORT ?? join(tmpdir(), "lofiloop-appimage-e2e.json");
+if (process.env.LOFILOOP_LAUNCH_ONLY !== "1" && !process.env.LOFILOOP_TEST_FIXTURES) {
+  throw new Error("LOFILOOP_TEST_FIXTURES is required for the desktop operation suite");
+}
+
+const tempRoot = join(tmpdir(), `lofiloop-appimage-e2e-${process.pid}`);
+const artifactDir = resolve(process.env.LOFILOOP_E2E_ARTIFACT_DIR ?? tempRoot);
+const configRoot = join(tempRoot, "xdg-config");
+const dataRoot = join(tempRoot, "xdg-data");
+const outputRoot = join(tempRoot, "outputs – café 🎧");
+await mkdir(join(configRoot, "LofiLoop"), { recursive: true });
+await mkdir(dataRoot, { recursive: true });
+await mkdir(outputRoot, { recursive: true });
+await mkdir(artifactDir, { recursive: true });
+await writeFile(
+  join(configRoot, "LofiLoop", "config.json"),
+  JSON.stringify({
+    ffmpeg_dir: null,
+    duration_minutes: 60,
+    video_loop_s: 3.5,
+    video_xfade_s: 0.5,
+    audio_xfade_s: 0.5,
+    policy: "replace",
+    encoder: "quality",
+    bitrate_video: "500k",
+    target_lufs: -14,
+    output_dir: null,
+    onboarded: true,
+  }),
+);
+
+const env = {
+  ...process.env,
+  GDK_BACKEND: "x11",
+  WEBKIT_DISABLE_DMABUF_RENDERER: "1",
+  XDG_CONFIG_HOME: configRoot,
+  XDG_DATA_HOME: dataRoot,
+};
+if ((process.env.LOFILOOP_APPIMAGE_MODE ?? "extract") === "extract") {
+  env.APPIMAGE_EXTRACT_AND_RUN = "1";
+} else {
+  delete env.APPIMAGE_EXTRACT_AND_RUN;
+}
+const driverLog = join(tempRoot, "tauri-driver.log");
+const driverProc = spawn("tauri-driver", ["--port", "4444"], { env, stdio: ["ignore", "pipe", "pipe"] });
+let driverText = "";
+for (const stream of [driverProc.stdout, driverProc.stderr]) {
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    driverText += chunk;
+  });
+}
+
+async function waitForDriver() {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (driverProc.exitCode !== null) throw new Error(`tauri-driver exited: ${driverText}`);
+    try {
+      const response = await fetch("http://127.0.0.1:4444/status");
+      if (response.ok) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`tauri-driver did not become ready: ${driverText}`);
+}
+
+async function newSession() {
+  const capabilities = new Capabilities();
+  capabilities.setBrowserName("wry");
+  capabilities.set("tauri:options", { application: appImage });
+  return new Builder()
+    .usingServer("http://127.0.0.1:4444")
+    .withCapabilities(capabilities)
+    .build();
+}
+
+async function invoke(driver, command, args = {}) {
+  const result = await driver.executeAsyncScript((name, values, done) => {
+    const api = window.__TAURI__?.core?.invoke;
+    if (!api) return done({ ok: false, error: "Tauri IPC is unavailable" });
+    api(name, values).then(
+      (value) => done({ ok: true, value }),
+      (error) => done({ ok: false, error: String(error) }),
+    );
+  }, command, args);
+  if (!result.ok) throw new Error(`${command} failed: ${result.error}`);
+  return result.value;
+}
+
+function xdo(...args) {
+  const result = spawnSync("xdotool", args, { env, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`xdotool ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
+  return result.stdout.trim();
+}
+
+function pastePath(path) {
+  const result = spawnSync("xclip", ["-selection", "clipboard"], { env, input: path, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`xclip could not copy a dialog path: ${result.stderr || result.stdout}`);
+  xdo("key", "ctrl+v");
+}
+
+async function chooseNativePath(driver, selector, path, mainWindow) {
+  await driver.findElement(By.css(selector)).click();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  xdo("key", "ctrl+l");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  pastePath(path);
+  xdo("key", "Return");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (xdo("getactivewindow") !== mainWindow) xdo("key", "Return");
+  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000);
+}
+
+function validateMedia(path, { duration, video = "required", audio = "optional" }) {
+  const validator = join(repoRoot, "scripts", "verify_media_output.py");
+  const result = spawnSync(
+    "python3",
+    [validator, path, "--duration", String(duration), "--tolerance", "0.8", "--video", video, "--audio", audio, "--aspect-ratio", "4/3", "--decode"],
+    { env, encoding: "utf8" },
+  );
+  if (result.status !== 0) throw new Error(`published AppImage output failed validation: ${result.stderr || result.stdout}`);
+  return JSON.parse(result.stdout);
+}
+
+const results = {
+  appimage: appImage,
+  appimage_launch_mode: "extract-and-run (GitHub Actions GUI runner)",
+  frontend_loaded: false,
+  ipc: {},
+  media: [],
+  cancellation: {},
+  relaunch: false,
+};
+let rssInterval;
+let peakRssKiB = 0;
+
+function sampleAppRss() {
+  const processes = spawnSync("ps", ["-eo", "rss=,args="], { encoding: "utf8" });
+  for (const line of (processes.stdout ?? "").split("\n")) {
+    if (!line.includes("lofiloop-app") || line.includes("linux-appimage-e2e.mjs")) continue;
+    const rss = Number(line.trim().split(/\s+/, 1)[0]);
+    if (Number.isFinite(rss)) peakRssKiB = Math.max(peakRssKiB, rss);
+  }
+}
+
+let driver;
+try {
+  await waitForDriver();
+  const startupStarted = Date.now();
+  driver = await newSession();
+  await driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 });
+  await driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000);
+  results.startup_seconds = (Date.now() - startupStarted) / 1000;
+  rssInterval = setInterval(sampleAppRss, 500);
+  results.frontend_loaded = true;
+  results.window_title = await driver.getTitle();
+  await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-start.png"), Buffer.from(shot, "base64")));
+
+  results.ipc.platform = await invoke(driver, "app_platform");
+  if (results.ipc.platform !== "linux") throw new Error(`expected Linux platform, got ${results.ipc.platform}`);
+  results.ipc.engine = await invoke(driver, "check_engine");
+  if (!results.ipc.engine.ok) throw new Error(`bundled multimedia engine not ready: ${results.ipc.engine.detail}`);
+
+  if (process.env.LOFILOOP_LAUNCH_ONLY === "1") {
+    results.native_fuse_launch_smoke = true;
+  } else {
+  const mainWindow = xdo("getactivewindow");
+  await chooseNativePath(driver, '[data-testid="video-picker"]', join(fixtureDir, "video with audio.mp4"), mainWindow);
+  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("320×240"), 20_000);
+  await chooseNativePath(driver, '[data-testid="audio-picker"]', join(fixtureDir, "track 1.wav"), mainWindow);
+  results.native_file_dialogs = { video: true, replacement_audio: true, metadata_probe: true };
+  results.ipc.probe = await invoke(driver, "describe", { path: join(fixtureDir, "video with audio.mp4") });
+  if (!results.ipc.probe.has_audio || results.ipc.probe.duration_s < 5) throw new Error("FFprobe did not read the packaged test video");
+
+  await driver.executeAsyncScript((done) => {
+    window.__lofiloopProgress = [];
+    window.__TAURI__.event.listen("progress", (event) => window.__lofiloopProgress.push(event.payload))
+      .then((unlisten) => { window.__lofiloopUnlisten = unlisten; done(true); }, () => done(false));
+  });
+  const renderOutput = join(outputRoot, "desktop loop result.mp4");
+  const renderOptions = {
+    video: join(fixtureDir, "video with audio.mp4"),
+    audio: join(fixtureDir, "track 1.wav"),
+    output: renderOutput,
+    duration_s: 17.3,
+    video_loop_s: 3.5,
+    audio_fade_out_s: 1,
+    video_xfade_s: 0.5,
+    audio_xfade_s: 0.5,
+    policy: "replace",
+    encoder: "quality",
+    bitrate_video: "500k",
+    bitrate_audio: "128k",
+    target_lufs: -14,
+    silence_dbfs: -50,
+    target: { height: null, fps: null },
+  };
+  const render = await invoke(driver, "render", { opts: renderOptions });
+  const progressEvents = await driver.executeScript("return window.__lofiloopProgress || []");
+  if (!progressEvents.length) throw new Error("packaged desktop emitted no progress events during rendering");
+  results.progress_event_count = progressEvents.length;
+  const renderValidation = validateMedia(renderOutput, { duration: 17.3, video: "required", audio: "required" });
+  results.media.push({ operation: "desktop video render", report: render, validation: renderValidation });
+
+  await driver.findElement(By.css('[data-testid="tab-merge"]')).click();
+  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("Gabung lagu"), 10_000);
+  results.merge_page_loaded = true;
+  const mergeWindow = xdo("getactivewindow");
+  await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 1.wav"), mergeWindow);
+  await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 2.m4a"), mergeWindow);
+  const mergeBody = driver.findElement(By.css("body"));
+  const mergeTrackList = await mergeBody.getText();
+  if (mergeTrackList.indexOf("track 1.wav") < 0 || mergeTrackList.indexOf("track 2.m4a") < mergeTrackList.indexOf("track 1.wav")) {
+    throw new Error("desktop merge UI did not preserve selected track order");
+  }
+  await driver.findElement(By.css('[data-testid="merge-start"]')).click();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  xdo("key", "ctrl+l");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  pastePath(outputRoot);
+  xdo("key", "Return");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (xdo("getactivewindow") !== mergeWindow) xdo("key", "Return");
+  const mergeOutput = join(outputRoot, "gabungan_2_lagu.m4a");
+  await driver.wait(async () => {
+    try {
+      await access(mergeOutput);
+      return (await mergeBody.getText()).includes("Waktu proses");
+    } catch {
+      return false;
+    }
+  }, 120_000);
+  const mergeUi = await mergeBody.getText();
+  if (!mergeUi.includes("48000 Hz · 2 kanal")) throw new Error("desktop merge UI reported an unexpected output format");
+  const mergeValidation = validateMedia(mergeOutput, { duration: 8, video: "absent", audio: "required" });
+  results.media.push({ operation: "desktop audio merge from UI", validation: mergeValidation });
+  results.native_file_dialogs.merge_folder = true;
+  results.merge_ui_report = mergeUi.slice(-2000);
+
+  const invalidOutput = join(outputRoot, "failed render.mp4");
+  const failed = await driver.executeAsyncScript((opts, done) => {
+    window.__TAURI__.core.invoke("render", { opts }).then(
+      (value) => done({ ok: true, value }),
+      (error) => done({ ok: false, error: String(error) }),
+    );
+  }, { ...renderOptions, video: join(fixtureDir, "missing fixture.mp4"), output: invalidOutput });
+  if (failed.ok) throw new Error("invalid media unexpectedly rendered successfully");
+  results.failed_render = failed.error;
+  results.job_idle_after_failure = !(await invoke(driver, "job_state"));
+  if (!results.job_idle_after_failure) throw new Error("failed rendering left the job lock set");
+
+  const cancelOutput = join(outputRoot, "cancelled long render.mp4");
+  const cancelStart = await driver.executeScript((opts) => {
+    window.__lofiloopCancelResult = null;
+    window.__lofiloopCancelPromise = window.__TAURI__.core.invoke("render", { opts }).then(
+      (value) => { window.__lofiloopCancelResult = { ok: true, value }; },
+      (error) => { window.__lofiloopCancelResult = { ok: false, error: String(error) }; },
+    );
+    return true;
+  }, {
+    ...renderOptions,
+    video: join(fixtureDir, "video with audio.mp4"),
+    audio: null,
+    output: cancelOutput,
+    duration_s: 1800,
+    video_loop_s: 5,
+    video_xfade_s: 1,
+    target: { height: 1080, fps: 60 },
+  });
+  if (!cancelStart) throw new Error("render cancellation test did not start");
+  let buildingUnit = false;
+  const cancelDeadline = Date.now() + 30_000;
+  while (Date.now() < cancelDeadline) {
+    buildingUnit = await driver.executeScript(
+      "return (window.__lofiloopProgress || []).some((event) => String(event.message || '').includes('membangun unit video'))",
+    );
+    if (buildingUnit) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (!buildingUnit) throw new Error("render never reached FFmpeg unit construction for cancellation test");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await invoke(driver, "cancel_job");
+  let cancelResult;
+  const resultDeadline = Date.now() + 60_000;
+  while (Date.now() < resultDeadline) {
+    cancelResult = await driver.executeScript("return window.__lofiloopCancelResult");
+    if (cancelResult) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (!cancelResult || cancelResult.ok) throw new Error(`render did not report cancellation: ${JSON.stringify(cancelResult)}`);
+  results.cancellation = { active_ffmpeg_cancelled: true, error: cancelResult.error };
+  results.job_idle_after_cancel = !(await invoke(driver, "job_state"));
+  if (!results.job_idle_after_cancel) throw new Error("cancelled rendering left the job lock set");
+  try {
+    await access(cancelOutput);
+    throw new Error("cancelled render left a partial final output");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  results.cancellation.partial_output_removed = true;
+  await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-after-operations.png"), Buffer.from(shot, "base64")));
+
+  await driver.quit();
+  driver = await newSession();
+  await driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 });
+  await driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000);
+  results.relaunch = true;
+  }
+} finally {
+  if (rssInterval) clearInterval(rssInterval);
+  sampleAppRss();
+  results.peak_app_rss_kib = peakRssKiB || null;
+  if (driver) await driver.quit().catch(() => {});
+  driverProc.kill("SIGTERM");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await writeFile(driverLog, driverText);
+  await writeFile(join(artifactDir, "tauri-driver.log"), driverText);
+  await writeFile(reportPath, JSON.stringify(results, null, 2) + "\n");
+  if (driverProc.exitCode === null) driverProc.kill("SIGKILL");
+}
+
+console.log(JSON.stringify(results, null, 2));

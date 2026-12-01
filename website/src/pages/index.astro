@@ -18,6 +18,7 @@ import versi from "../data/versi.json";
 const terbaru = versi.versi[0];
 const pemasang = terbaru.berkas.find((b) => b.nama.includes("Setup"));
 const portabel = terbaru.berkas.find((b) => b.nama.includes("portable"));
+const appImage = terbaru.berkas.find((b) => b.nama.endsWith(".AppImage"));
 
 function ukuranMB(bytes: number) {
   if (!bytes) return null;
@@ -45,14 +46,25 @@ function ukuranMB(bytes: number) {
         </p>
 
         <div class="pembuka-aksi">
-          <a class="tombol tombol-utama" href={terbaru.tautan_rilis}>
+          <a class="tombol tombol-utama" href="https://github.com/samuelindra123/lofiloop/releases/latest">
             Unduh untuk Windows{pemasang ? ` (${ukuranMB(pemasang.ukuran)})` : ""}
           </a>
+          {appImage && (
+            <a class="tombol" href={appImage.tautan}>
+              Unduh AppImage untuk Linux ({ukuranMB(appImage.ukuran)})
+            </a>
+          )}
+          {!appImage && (
+            <a id="linux-appimage-live" class="tombol" hidden href="https://github.com/samuelindra123/lofiloop/releases/latest">
+              Unduh AppImage Linux
+            </a>
+          )}
           <a class="tombol" href="/panduan">Baca panduan</a>
         </div>
 
         <p class="pembuka-catatan">
-          Versi {terbaru.versi}, terbit {terbaru.tanggal}. Windows 10 dan 11.{portabel
+          <span id="live-release-version-note">Versi {terbaru.versi}, terbit {terbaru.tanggal}.</span>
+          Windows 10/11 dan Linux x86_64 AppImage.{portabel
             ? ` Ada juga versi portabel (${ukuranMB(portabel.ukuran)}) tanpa pemasangan.`
             : ""}
         </p>
@@ -271,16 +283,58 @@ function ukuranMB(bytes: number) {
     <div class="beranda-dalam">
       <h2>Siap dipakai di laptop yang kamu punya sekarang</h2>
       <p>
-        Seluruh angka di halaman ini diukur pada laptop kelas bawah dengan RAM 3,8 GB,
-        bukan komputer uji bertenaga tinggi. Kalau di situ bisa, di mesinmu juga.
+        Angka performa di halaman ini adalah pengukuran historis di Windows 11 pada laptop
+        RAM 3,8 GB. Itu bukan hasil uji Linux atau janji performa untuk perangkat lain.
       </p>
 
       <div class="pembuka-aksi">
-        <a class="tombol tombol-utama" href={terbaru.tautan_rilis}>
+        <a id="live-release-cta" class="tombol tombol-utama" href="https://github.com/samuelindra123/lofiloop/releases/latest">
           Unduh versi {terbaru.versi}
         </a>
+        {appImage && (
+          <a class="tombol" href={appImage.tautan}>Unduh AppImage Linux</a>
+        )}
         <a class="tombol" href="/pengukuran">Lihat semua angka pengukurannya</a>
       </div>
     </div>
   </section>
 </Beranda>
+
+<script>
+  const linuxLink = document.querySelector<HTMLAnchorElement>("#linux-appimage-live");
+  const releaseNote = document.querySelector<HTMLElement>("#live-release-version-note");
+  const releaseCta = document.querySelector<HTMLAnchorElement>("#live-release-cta");
+  if (linuxLink || releaseNote || releaseCta) {
+    fetch("https://api.github.com/repos/samuelindra123/lofiloop/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((release) => {
+        if (!release || typeof release.tag_name !== "string" || !Array.isArray(release.assets)) return;
+        const version = release.tag_name.replace(/^v/, "");
+        const published = typeof release.published_at === "string" ? new Date(release.published_at) : null;
+        if (releaseNote) {
+          const date = published && !Number.isNaN(published.getTime())
+            ? `, terbit ${published.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}`
+            : "";
+          releaseNote.textContent = `Versi ${version}${date}.`;
+        }
+        if (releaseCta) releaseCta.textContent = `Unduh versi ${version}`;
+        if (!linuxLink) return;
+        const asset = release.assets.find(
+          (item: { name?: string; browser_download_url?: string }) =>
+            item.name === `LofiLoop-${version}-linux-x86_64.AppImage` &&
+            typeof item.browser_download_url === "string" &&
+            item.browser_download_url.startsWith("https://github.com/"),
+        );
+        if (!asset) return;
+        linuxLink.href = asset.browser_download_url;
+        linuxLink.hidden = false;
+      })
+      .catch(() => {});
+  }
+</script>
+
+<style>
+  #linux-appimage-live[hidden] { display: none; }
+</style>

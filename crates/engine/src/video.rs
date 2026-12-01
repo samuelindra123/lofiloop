@@ -179,7 +179,7 @@ pub fn batas_loop(source: &MediaInfo, xfade_s: f64, target: TargetVideo) -> Bata
     // karena frame crossfade diambil dari klip asli.
     let xfade_frame_sumber = (xfade_s * fps_sumber).round() as u64;
     let frame_klip = (klip_s * fps_sumber).round() as u64;
-    if xfade_frame_sumber == 0 || xfade_frame_sumber * 2 >= frame_klip {
+    if (xfade_s > 0.0 && xfade_frame_sumber == 0) || xfade_frame_sumber * 2 >= frame_klip {
         return kosong(xfade_frame_sumber as f64 / fps_sumber);
     }
 
@@ -219,10 +219,10 @@ pub fn build_unit(
     bitrate: &str,
     target: TargetVideo,
 ) -> Result<VideoUnit> {
-    if source.fps <= 0.0 {
+    if !source.fps.is_finite() || source.fps <= 0.0 {
         return Err(Error::Invalid("fps sumber tidak terbaca".into()));
     }
-    if length_s <= 0.0 {
+    if !length_s.is_finite() || length_s <= 0.0 {
         return Err(Error::Invalid(
             "panjang unit harus lebih dari 0 detik".into(),
         ));
@@ -234,7 +234,10 @@ pub fn build_unit(
     let total_frames = (length_s * fps).round() as u64;
     let xfade_frames = (xfade_s * fps).round() as u64;
 
-    if xfade_frames == 0 {
+    if !xfade_s.is_finite() || xfade_s < 0.0 {
+        return Err(Error::Invalid("crossfade video tidak boleh negatif".into()));
+    }
+    if xfade_s > 0.0 && xfade_frames == 0 {
         return Err(Error::Invalid(format!(
             "crossfade {xfade_s:.2} dtk terlalu pendek untuk {fps:.2} fps, \
              sehingga tidak ada frame yang bisa dipakai menyambung"
@@ -290,15 +293,19 @@ pub fn build_unit(
         }
     }
 
-    let filter = format!(
-        "[0:v]{persiapan}split=3[a][b][c];\
-         [a]trim=start_frame={head_end}:end_frame={mid_end},setpts=PTS-STARTPTS[mid];\
-         [b]trim=start_frame={tail_start}:end_frame={total_frames},setpts=PTS-STARTPTS[tail];\
-         [c]trim=start_frame=0:end_frame={head_end},setpts=PTS-STARTPTS[head];\
-         [tail][head]xfade=transition=fade:duration={}:offset=0[seam];\
-         [mid][seam]concat=n=2:v=1:a=0[v]",
-        xfade_frames as f64 / fps
-    );
+    let filter = if xfade_frames == 0 {
+        format!("[0:v]{persiapan}trim=end_frame={total_frames},setpts=PTS-STARTPTS[v]")
+    } else {
+        format!(
+            "[0:v]{persiapan}split=3[a][b][c];\
+             [a]trim=start_frame={head_end}:end_frame={mid_end},setpts=PTS-STARTPTS[mid];\
+             [b]trim=start_frame={tail_start}:end_frame={total_frames},setpts=PTS-STARTPTS[tail];\
+             [c]trim=start_frame=0:end_frame={head_end},setpts=PTS-STARTPTS[head];\
+             [tail][head]xfade=transition=fade:duration={}:offset=0[seam];\
+             [mid][seam]concat=n=2:v=1:a=0[v]",
+            xfade_frames as f64 / fps
+        )
+    };
 
     // GOP 2 detik, tertutup, tanpa scenecut: setiap awal unit jadi keyframe sehingga
     // pengulangan dengan -c copy selalu mulai dari IDR.
@@ -347,7 +354,7 @@ pub fn build_unit(
             String::new()
         }
     ));
-    ff.run(&args, "unit video")?;
+    ff.run_cancellable(&args, "unit video", Some(ctx.cancellation()))?;
 
     let frames = count_frames(ff, &unit).unwrap_or(total_frames);
     if mid_frames == 0 {
@@ -434,6 +441,13 @@ mod tests {
             "harus sepanjang klip ({:.2} dtk), dapat {a:.2}",
             klip.duration_s
         );
+    }
+
+    #[test]
+    fn batas_loop_mendukung_crossfade_dimatikan() {
+        let klip = klip_10_detik();
+        let batas = batas_loop(&klip, 0.0, TargetVideo::asal());
+        assert_eq!(batas.maks_s, Some(klip.duration_s));
     }
 
     #[test]

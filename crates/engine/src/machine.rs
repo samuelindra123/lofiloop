@@ -58,7 +58,7 @@ pub fn inspect(ffmpeg_dir: Option<&str>) -> MachineReport {
 
     let Some(ff) = ff else {
         problems.push(
-            "FFmpeg belum ditemukan. Unduh otomatis dari dalam aplikasi, atau tunjuk folder yang berisi ffmpeg.exe.".into(),
+            "FFmpeg belum ditemukan. Linux AppImage membawa FFmpeg; pengguna Windows dapat mengunduhnya atau memilih folder FFmpeg.".into(),
         );
         return MachineReport {
             ffmpeg_found: false,
@@ -98,7 +98,8 @@ pub fn inspect(ffmpeg_dir: Option<&str>) -> MachineReport {
             name: "h264_qsv".into(),
             available: ff.has_encoder("h264_qsv"),
             tested: None,
-            note: "GPU Intel. Lebih cepat, tapi sambungan loop lebih kasar.".into(),
+            note: "Akselerasi perangkat keras; hanya dipakai setelah uji inisialisasi berhasil."
+                .into(),
         },
     ];
 
@@ -124,21 +125,26 @@ pub fn inspect(ffmpeg_dir: Option<&str>) -> MachineReport {
             "libx264 tersedia dan sudah diuji. Ini pilihan dengan sambungan paling halus."
                 .to_string(),
         )
-    } else if qsv_ok {
-        (
-            "hardware".to_string(),
-            "libx264 tidak ada, jadi dipakai encoder GPU. Hasil sambungan lebih kasar.".to_string(),
-        )
     } else {
-        problems.push("Tidak ada encoder H.264 yang bisa dipakai.".into());
+        problems.push("Encoder software libx264 tidak tersedia atau gagal diuji.".into());
         (
             "quality".to_string(),
-            "tidak ada encoder yang lulus uji".to_string(),
+            if qsv_ok {
+                "h264_qsv tersedia, tetapi LofiLoop memerlukan libx264 sebagai jalur software yang aman.".to_string()
+            } else {
+                "tidak ada encoder video yang lulus uji".to_string()
+            },
         )
     };
 
     if !ff.has_encoder("aac") {
         problems.push("Encoder AAC tidak ada, audio hasil tidak bisa dibuat.".into());
+    }
+    let ffprobe_found = ff
+        .probe_text(&["-hide_banner".into(), "-version".into()])
+        .is_ok();
+    if !ffprobe_found {
+        problems.push("FFprobe tidak bisa dijalankan; metadata media tidak dapat dibaca.".into());
     }
 
     let speed = if x264_ok {
@@ -156,7 +162,7 @@ pub fn inspect(ffmpeg_dir: Option<&str>) -> MachineReport {
             .map(|p| p.display().to_string())
             .or(ffmpeg_dir_text),
         ffmpeg_version: version,
-        ffprobe_found: true,
+        ffprobe_found,
         encoders,
         recommended_encoder: recommended,
         recommendation_note: note,
@@ -225,10 +231,7 @@ fn measure_speed(ff: &Ffmpeg) -> f64 {
 }
 
 fn machine_info() -> (String, u32, Option<String>) {
-    let name = std::env::var("PROCESSOR_IDENTIFIER")
-        .ok()
-        .or_else(|| std::env::var("PROCESSOR_ARCHITECTURE").ok())
-        .unwrap_or_else(|| "CPU tidak terbaca".into());
+    let name = cpu_name();
     let cores = std::thread::available_parallelism()
         .map(|n| n.get() as u32)
         .unwrap_or(0);
@@ -236,7 +239,33 @@ fn machine_info() -> (String, u32, Option<String>) {
     (name, cores, gpu)
 }
 
-/// Baca nama GPU dari wmic/PowerShell. Kalau gagal, kembalikan None.
+#[cfg(windows)]
+fn cpu_name() -> String {
+    std::env::var("PROCESSOR_IDENTIFIER")
+        .ok()
+        .or_else(|| std::env::var("PROCESSOR_ARCHITECTURE").ok())
+        .unwrap_or_else(|| "CPU tidak terbaca".into())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cpu_name() -> String {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("model name\t: "))
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| std::env::consts::ARCH.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn cpu_name() -> String {
+    std::env::consts::ARCH.to_string()
+}
+
+/// Baca nama GPU tanpa menganggap alat diagnostik tersedia di semua distribusi.
+#[cfg(windows)]
 fn gpu_name() -> Option<String> {
     let out = crate::proc::command_str("powershell")
         .args([
@@ -253,7 +282,33 @@ fn gpu_name() -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Ruang disk bebas di drive tempat konfigurasi disimpan, dalam GB.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn gpu_name() -> Option<String> {
+    let out = crate::proc::command_str("lspci")
+        .args(["-mm"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find(|line| {
+            let lower = line.to_ascii_lowercase();
+            lower.contains("vga compatible controller")
+                || lower.contains("3d controller")
+                || lower.contains("display controller")
+        })
+        .map(str::to_string)
+}
+
+#[cfg(target_os = "macos")]
+fn gpu_name() -> Option<String> {
+    None
+}
+
+/// Ruang disk bebas pada volume data aplikasi, dalam GB.
+#[cfg(windows)]
 fn disk_free_gb() -> Option<f64> {
     let out = crate::proc::command_str("powershell")
         .args([
@@ -267,4 +322,27 @@ fn disk_free_gb() -> Option<f64> {
         .trim()
         .parse::<f64>()
         .ok()
+}
+
+#[cfg(unix)]
+fn disk_free_gb() -> Option<f64> {
+    let data_dir = crate::config::auto_ffmpeg_dir().ok();
+    let path = data_dir
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let out = crate::proc::command_str("df")
+        .args(["-Pk", "--"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .last()?
+        .to_string();
+    let available_kb = line.split_whitespace().nth(3)?.parse::<f64>().ok()?;
+    Some(available_kb / 1_048_576.0)
 }
