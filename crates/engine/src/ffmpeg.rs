@@ -8,6 +8,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::error::{Error, Result};
 use crate::proc::{command, command_str};
 
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressRange {
+    expected_s: f64,
+    base: f64,
+    span: f64,
+}
+
+impl ProgressRange {
+    pub const fn new(expected_s: f64, base: f64, span: f64) -> Self {
+        Self {
+            expected_s,
+            base,
+            span,
+        }
+    }
+}
+
 /// Lokasi ffmpeg dan ffprobe yang dipakai.
 ///
 /// Urutan pencarian: `LOFILOOP_FFMPEG_DIR`, folder `assets/ffmpeg` di sebelah exe,
@@ -228,12 +245,10 @@ impl Ffmpeg {
         &self,
         args: &[String],
         label: &str,
-        expected_s: f64,
-        base: f64,
-        span: f64,
+        progress: ProgressRange,
         report: &dyn Fn(f64),
     ) -> Result<()> {
-        self.run_with_progress_cancellable(args, label, expected_s, base, span, report, None)
+        self.run_with_progress_cancellable(args, label, progress, report, None)
     }
 
     /// Same as [`Self::run_with_progress`], with active child-process cancellation.
@@ -241,12 +256,15 @@ impl Ffmpeg {
         &self,
         args: &[String],
         label: &str,
-        expected_s: f64,
-        base: f64,
-        span: f64,
+        progress: ProgressRange,
         report: &dyn Fn(f64),
         cancel: Option<&AtomicBool>,
     ) -> Result<()> {
+        let ProgressRange {
+            expected_s,
+            base,
+            span,
+        } = progress;
         let mut full: Vec<String> = args.to_vec();
         // -progress harus ditulis sebelum output supaya berlaku untuk seluruh proses.
         if let Some(pos) = full.iter().position(|a| a == "-y") {
@@ -556,19 +574,17 @@ fn ffprobe_exe() -> &'static str {
 }
 
 fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+        path.is_file()
+            && std::fs::metadata(path)
+                .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
-        true
+        path.is_file()
     }
 }
 

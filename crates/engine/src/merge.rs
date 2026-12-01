@@ -294,9 +294,7 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
         ff.run_with_progress_cancellable(
             &args,
             &format!("siapkan lagu {}", i + 1),
-            track.duration_s,
-            base,
-            span,
+            crate::ffmpeg::ProgressRange::new(track.duration_s, base, span),
             &reporter,
             Some(ctx.cancellation()),
         )?;
@@ -458,9 +456,7 @@ fn run_staged(
         return ff.run_with_progress_cancellable(
             &args,
             "gabung lagu",
-            total,
-            0.75,
-            0.22,
+            crate::ffmpeg::ProgressRange::new(total, 0.75, 0.22),
             &reporter,
             Some(ctx.cancellation()),
         );
@@ -500,9 +496,7 @@ fn run_staged(
         ff.run_with_progress_cancellable(
             &args,
             &run_label,
-            seconds,
-            base,
-            span,
+            crate::ffmpeg::ProgressRange::new(seconds, base, span),
             &reporter,
             Some(ctx.cancellation()),
         )?;
@@ -525,9 +519,7 @@ fn run_staged(
     ff.run_with_progress_cancellable(
         &args,
         "satukan bagian",
-        total,
-        0.90,
-        0.07,
+        crate::ffmpeg::ProgressRange::new(total, 0.90, 0.07),
         &reporter,
         Some(ctx.cancellation()),
     )?;

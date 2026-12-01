@@ -111,14 +111,30 @@ version_text="$("$resource_dir/ffmpeg/ffmpeg" -hide_banner -version)"
 sed -n '1,3p' <<<"$version_text"
 encoders="$("$resource_dir/ffmpeg/ffmpeg" -hide_banner -encoders 2>&1)"
 filters="$("$resource_dir/ffmpeg/ffmpeg" -hide_banner -filters 2>&1)"
-muxers="$("$resource_dir/ffmpeg/ffmpeg" -hide_banner -muxers 2>&1)"
-grep -Eq 'libx264' <<<"$encoders"
-grep -Eq 'AAC \(Advanced Audio Coding\)' <<<"$encoders"
-grep -Eq 'xfade' <<<"$filters"
-grep -Eq 'acrossfade' <<<"$filters"
-grep -Eq 'loudnorm' <<<"$filters"
-grep -Eq 'E mp4' <<<"$muxers"
-grep -Eq 'E ipod' <<<"$muxers"
+require_pattern() {
+  local pattern="$1"
+  local output="$2"
+  local capability="$3"
+  if ! grep -Eq "$pattern" <<<"$output"; then
+    printf 'Bundled FFmpeg is missing required capability: %s\n' "$capability" >&2
+    exit 1
+  fi
+}
+require_pattern 'libx264' "$encoders" 'libx264 encoder'
+require_pattern 'AAC \(Advanced Audio Coding\)' "$encoders" 'native AAC encoder'
+require_pattern 'xfade' "$filters" 'video xfade filter'
+require_pattern 'acrossfade' "$filters" 'audio acrossfade filter'
+require_pattern 'loudnorm' "$filters" 'loudness normalization filter'
+
+# Exercise the muxers directly. FFmpeg presents MP4 through a group of aliases in
+# its muxer listing, so checking a display name is less reliable than encoding files.
+"$resource_dir/ffmpeg/ffmpeg" -hide_banner -loglevel error \
+  -f lavfi -i 'color=c=black:s=32x24:r=2:d=1' -frames:v 2 \
+  -c:v libx264 -pix_fmt yuv420p -an -f mp4 "$work_root/muxer-check.mp4"
+"$resource_dir/ffmpeg/ffmpeg" -hide_banner -loglevel error \
+  -f lavfi -i 'sine=frequency=440:duration=0.2' -c:a aac -f ipod \
+  "$work_root/muxer-check.m4a"
+printf 'Verified MP4/libx264 and M4A/native-AAC encoding with bundled FFmpeg\n'
 "$resource_dir/ffmpeg/ffprobe" -hide_banner -version >/dev/null
 
 ffmpeg_dependencies="$(ldd "$resource_dir/ffmpeg/ffmpeg")"
