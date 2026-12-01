@@ -145,6 +145,11 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
   captureDesktop(`${screenshotPrefix}-before-accept.png`);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
+  if (selectingFolder) {
+    phase("confirming GTK folder parent location");
+    xdo("key", "Return");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
   captureDesktop(`${screenshotPrefix}-after-location-enter.png`);
   const focusedWindow = xdo("getwindowfocus");
   const focusedWindowName = xdo("getwindowname", focusedWindow);
