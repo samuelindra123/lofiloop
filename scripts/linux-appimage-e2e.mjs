@@ -22,7 +22,8 @@ const tempRoot = join(tmpdir(), `lofiloop-appimage-e2e-${process.pid}`);
 const artifactDir = resolve(process.env.LOFILOOP_E2E_ARTIFACT_DIR ?? tempRoot);
 const configRoot = join(tempRoot, "xdg-config");
 const dataRoot = join(tempRoot, "xdg-data");
-const outputRoot = join(tempRoot, "outputs with spaces");
+const outputParent = process.env.LOFILOOP_LAUNCH_ONLY === "1" ? tempRoot : dirname(fixtureDir);
+const outputRoot = join(outputParent, "outputs with spaces");
 await mkdir(join(configRoot, "LofiLoop"), { recursive: true });
 await mkdir(dataRoot, { recursive: true });
 await mkdir(outputRoot, { recursive: true });
@@ -139,14 +140,13 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
   const selectingFolder = screenshotPrefix === "native-folder-dialog";
   phase(`native GTK dialog opened for ${screenshotPrefix}`);
   await new Promise((resolve) => setTimeout(resolve, 500));
-  xdo("key", "ctrl+l");
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  typePath(selectingFolder ? dirname(path) : path);
+  if (!selectingFolder) {
+    xdo("key", "ctrl+l");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    typePath(path);
+  }
   captureDesktop(`${screenshotPrefix}-before-accept.png`);
-  xdo("key", "Return");
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  if (selectingFolder) {
-    phase("confirming GTK folder parent location");
+  if (!selectingFolder) {
     xdo("key", "Return");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -164,7 +164,7 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
   phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
   if (selectingFolder) {
     const folderX = Math.round(Number(geometry.X) + 350);
-    const folderY = Math.round(Number(geometry.Y) + 63);
+    const folderY = Math.round(Number(geometry.Y) + 87);
     phase(`selecting output folder row at ${folderX},${folderY}`);
     xdo("mousemove", String(folderX), String(folderY));
     await new Promise((resolve) => setTimeout(resolve, 50));
