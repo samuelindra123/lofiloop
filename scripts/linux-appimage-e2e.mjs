@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, writeFile, access } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, writeFile, access, copyFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -22,11 +22,13 @@ const tempRoot = join(tmpdir(), `lofiloop-appimage-e2e-${process.pid}`);
 const artifactDir = resolve(process.env.LOFILOOP_E2E_ARTIFACT_DIR ?? tempRoot);
 const configRoot = join(tempRoot, "xdg-config");
 const dataRoot = join(tempRoot, "xdg-data");
-const outputParent = process.env.LOFILOOP_LAUNCH_ONLY === "1" ? tempRoot : dirname(fixtureDir);
-const outputRoot = join(outputParent, "outputs with spaces");
+const outputRoot = join(tempRoot, "outputs with spaces");
 await mkdir(join(configRoot, "LofiLoop"), { recursive: true });
 await mkdir(dataRoot, { recursive: true });
 await mkdir(outputRoot, { recursive: true });
+if (process.env.LOFILOOP_TEST_FIXTURES) {
+  await copyFile(join(fixtureDir, "track 2.m4a"), join(outputRoot, "track 2.m4a"));
+}
 await mkdir(artifactDir, { recursive: true });
 await writeFile(
   join(configRoot, "LofiLoop", "config.json"),
@@ -164,8 +166,8 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
   phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
   if (selectingFolder) {
     const folderX = Math.round(Number(geometry.X) + 350);
-    const folderY = Math.round(Number(geometry.Y) + 87);
-    phase(`selecting output folder row at ${folderX},${folderY}`);
+    const folderY = Math.round(Number(geometry.Y) + 63);
+    phase(`selecting most recently used output folder row at ${folderX},${folderY}`);
     xdo("mousemove", String(folderX), String(folderY));
     await new Promise((resolve) => setTimeout(resolve, 50));
     xdo("click", "1");
@@ -318,7 +320,7 @@ try {
   const mergeWindow = xdo("getwindowfocus");
   phase("selecting merge tracks through native GTK file dialogs");
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 1.wav"), mergeWindow);
-  await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 2.m4a"), mergeWindow);
+  await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(outputRoot, "track 2.m4a"), mergeWindow);
   const mergeTrackList = await driver.executeScript(
     "return Array.from(document.querySelectorAll('.tracklist .name')).map((item) => item.textContent.trim())",
   );
