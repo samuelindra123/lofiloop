@@ -166,7 +166,7 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
   phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
   if (selectingFolder) {
     const folderX = Math.round(Number(geometry.X) + 350);
-    const folderY = Math.round(Number(geometry.Y) + 63);
+    const folderY = Math.round(Number(geometry.Y) + 17);
     phase(`selecting most recently used output folder row at ${folderX},${folderY}`);
     xdo("mousemove", String(folderX), String(folderY));
     await new Promise((resolve) => setTimeout(resolve, 50));
