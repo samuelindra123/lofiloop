@@ -174,10 +174,10 @@ async fn install_ffmpeg(
     #[cfg(not(windows))]
     {
         let _ = (app, state);
-        return Err(
+        Err(
             "FFmpeg disertakan pada paket Linux; unduhan otomatis hanya tersedia di Windows."
                 .into(),
-        );
+        )
     }
     #[cfg(windows)]
     {
