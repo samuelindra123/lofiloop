@@ -2,7 +2,7 @@
 set -euo pipefail
 
 readonly FFMPEG_VERSION="9.1"
-readonly X264_SOURCE_VERSION="0.163.3060+git5db6aa6-2build1"
+readonly X264_SOURCE_VERSION="2:0.163.3060+git5db6aa6-2build1"
 work_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lofiloop-ffmpeg-${FFMPEG_VERSION}"
 output="${1:-linux-multimedia-source.tar.xz}"
 stage="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lofiloop-source-stage"

@@ -5,7 +5,7 @@ set -euo pipefail
 # FFmpeg's release signature is checked against the pinned upstream key fingerprint.
 readonly FFMPEG_VERSION="9.1"
 readonly FFMPEG_KEY_FINGERPRINT="FCF986EA15E6E293A5644F10B4322F04D67658D8"
-readonly X264_SOURCE_VERSION="0.163.3060+git5db6aa6-2build1"
+readonly X264_SOURCE_VERSION="2:0.163.3060+git5db6aa6-2build1"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/lofiloop-ffmpeg-${FFMPEG_VERSION}"

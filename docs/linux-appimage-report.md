@@ -26,7 +26,7 @@ Implementasi ini menargetkan LofiLoop 0.3.0 dan membangun AppImage x86_64 di Git
 ## FFmpeg, sumber, dan lisensi
 
 - FFmpeg 9.1 diunduh dari rilis upstream; tanda tangan OpenPGP diverifikasi memakai fingerprint yang dipatok di skrip build.
-- x264 dibangun dari source package Ubuntu Jammy versi `0.163.3060+git5db6aa6-2build1`, diambil dari arsip source Ubuntu yang ditandatangani. Versi dan lisensi dicek sebelum build.
+- x264 dibangun dari source package Ubuntu Jammy versi `2:0.163.3060+git5db6aa6-2build1`, diambil dari arsip source Ubuntu yang ditandatangani. Epoch paket (`2:`), versi, dan lisensi dicek sebelum build.
 - FFmpeg dikonfigurasi dengan GPL untuk `libx264`, AAC native, filter `xfade`, `acrossfade`, `loudnorm`, serta muxer MP4/M4A. `libx264.so.163` disertakan dengan RPATH `$ORIGIN`; dependency ELF diperiksa.
 - AppImage memuat teks GPL dan notice pihak ketiga. Paket rilis juga menyertakan source FFmpeg dan x264 yang dipakai, serta skrip dan informasi build.
 - Build Windows yang ada tetap memakai arsip Gyan.dev dan pemeriksaan SHA-256 upstream. Karena paket tersebut adalah build GPL statis dengan beragam library eksternal, provenance dan sumber lengkap tiap dependency Windows perlu ditinjau terpisah sebelum menyatakan kepatuhan sumber Windows secara penuh.

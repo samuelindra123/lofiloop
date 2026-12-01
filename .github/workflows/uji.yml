@@ -102,7 +102,7 @@ jobs:
             wget xauth xclip xdg-utils xdotool xz-utils xvfb yasm dbus-x11
           mkdir -p "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
           cd "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
-          apt-get source x264=0.163.3060+git5db6aa6-2build1
+          apt-get source x264=2:0.163.3060+git5db6aa6-2build1
 
       - name: Install frontend dependencies from lockfile
         working-directory: app/ui
