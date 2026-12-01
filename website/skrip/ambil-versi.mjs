@@ -7,19 +7,18 @@
  * 1. `CHANGELOG.md` di akar repo. Inilah sumber utama: ia memuat setiap versi, tanggalnya,
  *    dan isi perubahannya dalam bentuk yang sudah ditulis manusia. Berkas ini selalu ada
  *    di repo, jadi skrip tetap bisa berjalan tanpa jaringan.
- * 2. API rilis GitHub, lewat perintah `gh`. Yang diambil hanya tautan unduhan dan ukuran
- *    berkas, karena keduanya tidak ada di changelog.
+ * 2. API rilis GitHub. Yang diambil hanya tautan unduhan dan ukuran berkas, karena
+ *    keduanya tidak ada di changelog.
  *
  * Pemisahan itu disengaja. Changelog memberi kerangka yang pasti, API hanya melengkapinya.
  * Kalau API tidak bisa dihubungi (tidak ada jaringan, atau jatah permintaan habis), skrip
- * tetap menghasilkan berkas yang sah, hanya tanpa tautan unduhan. Build tidak gagal.
+ * mempertahankan data rilis terakhir yang tersimpan. Build tidak gagal.
  *
  * Jalankan dengan `--offline` untuk mempertahankan daftar rilis terakhir tanpa meminta GitHub.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
 
 const DIREKTORI_INI = dirname(fileURLToPath(import.meta.url));
 const AKAR_SITUS = resolve(DIREKTORI_INI, "..");
@@ -130,39 +129,37 @@ function bacaChangelog(teks) {
 }
 
 /**
- * Ambil daftar rilis beserta lampirannya dari GitHub.
+ * Ambil daftar rilis beserta lampirannya saat membangun situs, bukan saat pengunjung membuka halaman.
  *
- * memakai `gh` dan bukan permintaan HTTP langsung, karena hanya dengan begitu token yang
- * sudah ada di mesin ini atau di CI ikut terpakai. Tanpa token, batasnya hanya 60 permintaan
- * per jam per alamat IP, dan itu mudah habis. Dengan token, batasnya 5000.
+ * Kalau build menyediakan `GH_TOKEN` atau `GITHUB_TOKEN`, token itu dipakai. Build publik tanpa
+ * token memakai satu permintaan API tanpa autentikasi; kalau API gagal atau dibatasi, data rilis
+ * terakhir yang sudah tersimpan tetap dipakai.
  *
  * Mengembalikan peta tag ke daftar berkas. Kegagalan apa pun dikembalikan sebagai peta
  * kosong, bukan dilempar, supaya build tetap berjalan.
  */
-function ambilRilis() {
+async function ambilRilis() {
   if (offline) {
     console.log("[versi] mode offline: GitHub dilewati");
     return new Map();
   }
 
-  let keluaran;
-  try {
-    keluaran = execFileSync(
-      "gh",
-      ["api", `repos/${REPO}/releases`, "--paginate"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    );
-  } catch (galat) {
-    // Alasan paling sering: `gh` tidak terpasang, belum masuk, atau jatah permintaan habis.
-    console.warn(`[versi] GitHub tidak bisa dihubungi, tautan unduhan dilewati: ${galat.message}`);
-    return new Map();
-  }
-
   let daftar;
   try {
-    daftar = JSON.parse(keluaran);
+    const headers = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "LofiLoop-website-build",
+    };
+    const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(
+      `https://api.github.com/repos/${REPO}/releases?per_page=100`,
+      { headers, signal: AbortSignal.timeout(15_000) },
+    );
+    if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}`);
+    daftar = await response.json();
   } catch {
-    console.warn("[versi] jawaban GitHub tidak terbaca, tautan unduhan dilewati");
+    console.warn("[versi] GitHub tidak bisa dihubungi, tautan unduhan terakhir yang tersimpan dipakai");
     return new Map();
   }
 
@@ -173,7 +170,13 @@ function ambilRilis() {
 
   const peta = new Map();
   for (const rilis of daftar) {
-    if (!rilis || typeof rilis.tag_name !== "string") continue;
+    if (
+      !rilis ||
+      typeof rilis.tag_name !== "string" ||
+      rilis.draft === true ||
+      rilis.prerelease === true ||
+      typeof rilis.published_at !== "string"
+    ) continue;
     const berkas = Array.isArray(rilis.assets)
       ? rilis.assets
           .filter((a) => a && typeof a.name === "string" && typeof a.browser_download_url === "string")
@@ -220,7 +223,7 @@ function rapikanUntukTampilan(teks) {
     .trim();
 }
 
-function main() {
+async function main() {
   if (!existsSync(CHANGELOG)) {
     console.error(`[versi] CHANGELOG.md tidak ditemukan di ${CHANGELOG}`);
     process.exit(1);
@@ -241,7 +244,7 @@ function main() {
     }
   }
 
-  const rilisLangsung = ambilRilis();
+  const rilisLangsung = await ambilRilis();
   let rilis = rilisLangsung;
 
   // CHANGELOG boleh memuat kandidat rilis sebelum tag diterbitkan. Situs hanya
@@ -286,4 +289,7 @@ function main() {
   );
 }
 
-main();
+main().catch((galat) => {
+  console.error(`[versi] gagal menyusun data rilis: ${galat.message}`);
+  process.exitCode = 1;
+});

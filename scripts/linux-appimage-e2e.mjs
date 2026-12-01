@@ -127,6 +127,14 @@ function typePath(path) {
   xdo("type", "--clearmodifiers", "--delay", "10", path);
 }
 
+function captureDesktop(name) {
+  const output = join(artifactDir, name);
+  const result = spawnSync("scrot", [output], { env, encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0) {
+    phase(`desktop screenshot ${name} unavailable: ${result.error?.message || result.stderr || result.stdout}`);
+  }
+}
+
 async function chooseNativePath(driver, selector, path, mainWindow) {
   phase(`clicking native picker ${selector}`);
   await withTimeout(driver.findElement(By.css(selector)).click(), 15_000, `click ${selector}`);
@@ -135,12 +143,16 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
   typePath(path);
+  captureDesktop("native-dialog-before-accept.png");
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
+  captureDesktop("native-dialog-after-first-enter.png");
   const focusedWindow = xdo("getwindowfocus");
   const focusedWindowName = xdo("getwindowname", focusedWindow);
   phase(`dialog returned; X11 focus is ${focusedWindow} (${focusedWindowName})`);
   if (focusedWindow !== mainWindow) xdo("key", "Return");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  captureDesktop("native-dialog-after-accept.png");
   phase("waiting for selected path to appear in the frontend");
   await withTimeout(
     driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000),

@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.14.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "node skrip/ambil-versi.mjs && astro build",
     "pratinjau": "astro preview",
     "ambil-versi": "node skrip/ambil-versi.mjs",
     "periksa": "astro check && node skrip-uji/periksa-isyarat.mjs",

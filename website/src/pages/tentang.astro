@@ -14,6 +14,7 @@ import versi from "../data/versi.json";
  */
 const terbaru = versi.versi[0];
 const jumlahRilis = versi.versi.length;
+const appImage = terbaru.berkas.find((b) => b.nama.endsWith(".AppImage"));
 ---
 
 <Dokumen
@@ -34,9 +35,11 @@ const jumlahRilis = versi.versi.length;
     <p>
       LofiLoop sudah dipakai, sudah punya {jumlahRilis} rilis, dan versi terbarunya
       {terbaru.versi}. Kodenya terbuka di
-      <a href="https://github.com/samuelindra123/lofiloop">GitHub</a>. Kode aplikasi berlisensi MIT;
-      FFmpeg dan libx264 yang dibundel di Linux mengikuti lisensi masing-masing dan menyertakan
-      pemberitahuan serta sumber yang sesuai pada halaman rilis.
+      <a href="https://github.com/samuelindra123/lofiloop">GitHub</a>. Kode aplikasi berlisensi MIT.
+      {appImage && (
+        <> FFmpeg dan libx264 yang dibundel di Linux mengikuti lisensi masing-masing dan menyertakan
+        pemberitahuan serta sumber yang sesuai pada halaman rilis.</>
+      )}
     </p>
     <p>
       Proyek ini dikerjakan satu orang, jadi tidak ada tim dukungan dan tidak ada janji
@@ -62,7 +65,7 @@ const jumlahRilis = versi.versi.length;
       </div>
       <div>
         <dt>Platform</dt>
-        <dd>Windows 10/11; Linux x86_64 AppImage</dd>
+        <dd>Windows 10/11{appImage ? "; Linux x86_64 AppImage" : ""}</dd>
       </div>
     </dl>
   </section>
@@ -120,7 +123,7 @@ const jumlahRilis = versi.versi.length;
       <li>Versi macOS.</li>
       <li>Penyuntingan klip di dalam aplikasi: memotong, memangkas, menambah teks.</li>
       <li>Unggahan otomatis ke layanan pemutaran.</li>
-      <li>CLI tersedia untuk Windows dan Linux; paket AppImage ditujukan untuk desktop Linux x86_64.</li>
+      <li>Kode CLI mendukung Windows{appImage ? " dan Linux" : ""}; AppImage ditujukan untuk desktop Linux x86_64.</li>
       <li>Situs ini belum punya pencarian. Kalau kamu merasa membutuhkannya, kabari.</li>
     </ul>
   </section>

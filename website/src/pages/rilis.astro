@@ -96,11 +96,6 @@ const adaTautan = terbaru.berkas.length > 0;
     </div>
   </section>
 
-  <section id="github-live-release" class="bagian" hidden>
-    <h2 id="github-live-release-title">Rilis terbaru</h2>
-    <div id="github-live-release-assets" class="berkas"></div>
-  </section>
-
   {terbaru.bagian.length > 0 && (
     <section class="bagian">
       <h2>Yang berubah di {terbaru.versi}</h2>
@@ -169,65 +164,7 @@ const adaTautan = terbaru.berkas.length > 0;
   </section>
 </Dokumen>
 
-<script>
-  const liveSection = document.querySelector<HTMLElement>("#github-live-release");
-  const liveTitle = document.querySelector<HTMLElement>("#github-live-release-title");
-  const liveAssets = document.querySelector<HTMLElement>("#github-live-release-assets");
-  if (liveSection && liveTitle && liveAssets) {
-    fetch("https://api.github.com/repos/samuelindra123/lofiloop/releases/latest", {
-      headers: { Accept: "application/vnd.github+json" },
-    })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((release) => {
-        if (!release || typeof release.tag_name !== "string" || !Array.isArray(release.assets)) return;
-        const version = release.tag_name.replace(/^v/, "");
-        liveTitle.textContent = `Berkas rilis ${version}`;
-        const expected = [
-          `LofiLoop-${version}-linux-x86_64.AppImage`,
-          `LofiLoop-Setup-${version}.exe`,
-          `LofiLoop-${version}-portable.zip`,
-          "linux-multimedia-source.tar.xz",
-          "SHA256SUMS.txt",
-        ];
-        for (const name of expected) {
-          const asset = release.assets.find(
-            (item: { name?: string; browser_download_url?: string; size?: number }) =>
-              item.name === name &&
-              typeof item.browser_download_url === "string" &&
-              item.browser_download_url.startsWith("https://github.com/"),
-          );
-          if (!asset) continue;
-          const link = document.createElement("a");
-          link.className = "berkas-satu";
-          link.href = asset.browser_download_url;
-          const label = document.createElement("span");
-          label.className = "berkas-jenis";
-          label.textContent = name.endsWith(".AppImage")
-            ? "AppImage Linux x86_64"
-            : name.includes("Setup")
-              ? "Pemasang Windows"
-              : name.endsWith("portable.zip")
-                ? "Portabel Windows"
-                : name.startsWith("linux-multimedia-source")
-                  ? "Sumber FFmpeg dan x264 Linux"
-                  : "Checksum SHA-256";
-          const filename = document.createElement("span");
-          filename.className = "berkas-nama";
-          filename.textContent = name;
-          const size = document.createElement("span");
-          size.className = "berkas-ukuran";
-          size.textContent = `${((asset.size ?? 0) / 1_000_000).toFixed(1)} MB`;
-          link.append(label, filename, size);
-          liveAssets.append(link);
-        }
-        if (liveAssets.childElementCount > 0) liveSection.hidden = false;
-      })
-      .catch(() => {});
-  }
-</script>
-
 <style>
-  #github-live-release[hidden] { display: none; }
   .terbaru {
     border: 1px solid var(--garis-tegas);
     border-radius: var(--r-panel);

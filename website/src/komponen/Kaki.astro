@@ -1,4 +1,9 @@
 ---
+import versi from "../data/versi.json";
+
+const terbaru = versi.versi[0];
+const appImage = terbaru.berkas.some((b) => b.nama.endsWith(".AppImage"));
+
 /**
  * Kaki halaman.
  *
@@ -42,7 +47,7 @@ const kolom = [
     <div class="kaki-merek-blok">
       <div class="kaki-merek">LofiLoop</div>
       <p class="kaki-catatan">
-        Alat desktop untuk Windows 10/11 dan Linux x86_64. Kode aplikasi berlisensi MIT;
+        Alat desktop untuk Windows 10/11{appImage ? " dan Linux x86_64" : ""}. Kode aplikasi berlisensi MIT;
         komponen media pihak ketiga mengikuti lisensi masing-masing.
         Dibangun dengan Rust, Tauri, dan FFmpeg.
       </p>

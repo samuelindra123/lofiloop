@@ -16,6 +16,7 @@ import versi from "../data/versi.json";
 const jumlahRilis = versi.versi.length;
 const rilisPertama = versi.versi[versi.versi.length - 1];
 const rilisTerbaru = versi.versi[0];
+const appImage = rilisTerbaru.berkas.find((b) => b.nama.endsWith(".AppImage"));
 
 const tanggalPanjang = (iso: string) => {
   const bulan = [
@@ -142,9 +143,9 @@ const alat = [
     <p>
       Bagian yang belum ada juga sudah disebut terbuka di
       <a href="/tentang">halaman tentang</a>, supaya tidak ada yang menunggu sesuatu
-      yang tidak sedang dikerjakan. Yang paling sering ditanyakan: versi macOS belum ada;
-      Linux tersedia sebagai AppImage x86_64 dengan batas kompatibilitas yang dijelaskan
-      di halaman unduhan.
+      yang tidak sedang dikerjakan. Yang paling sering ditanyakan: versi macOS belum ada.{appImage
+        ? " Linux tersedia sebagai AppImage x86_64 dengan batas kompatibilitas yang dijelaskan di halaman unduhan."
+        : " Dukungan Linux akan diumumkan setelah AppImage tersedia."}
     </p>
     </div>
   </section>
