@@ -150,7 +150,21 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   const focusedWindow = xdo("getwindowfocus");
   const focusedWindowName = xdo("getwindowname", focusedWindow);
   phase(`dialog returned; X11 focus is ${focusedWindow} (${focusedWindowName})`);
-  if (focusedWindow !== mainWindow) xdo("key", "Return");
+  if (focusedWindow === mainWindow) throw new Error("GTK file dialog did not receive X11 focus");
+  const geometry = Object.fromEntries(
+    xdo("getwindowgeometry", "--shell", focusedWindow)
+      .split(/\s+/)
+      .filter((line) => line.includes("="))
+      .map((line) => line.split("=")),
+  );
+  const openX = Math.round(Number(geometry.X) + Number(geometry.WIDTH) - 55);
+  const openY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 26);
+  if (!Number.isFinite(openX) || !Number.isFinite(openY)) {
+    throw new Error(`Could not determine GTK Open button position: ${JSON.stringify(geometry)}`);
+  }
+  phase(`clicking enabled GTK Open button at ${openX},${openY}`);
+  xdo("mousemove", "--sync", String(openX), String(openY));
+  xdo("click", "1");
   await new Promise((resolve) => setTimeout(resolve, 300));
   captureDesktop("native-dialog-after-accept.png");
   phase("waiting for selected path to appear in the frontend");
