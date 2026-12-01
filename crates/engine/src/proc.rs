@@ -16,14 +16,18 @@ use std::process::Command;
 /// proses: stdout dan stderr tetap terbaca seperti biasa. Di sistem lain fungsi ini hanya
 /// meneruskan `Command` apa adanya.
 pub fn command(program: &Path) -> Command {
-    let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut cmd = Command::new(program);
         cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
     }
-    cmd
+    #[cfg(not(windows))]
+    {
+        Command::new(program)
+    }
 }
 
 /// Sama seperti [`command`], untuk program yang ditulis sebagai teks biasa.

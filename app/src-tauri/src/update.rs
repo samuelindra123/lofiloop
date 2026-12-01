@@ -220,7 +220,7 @@ fn tanya_github(versi_sekarang: &str) -> Result<UpdateInfo, String> {
     })
 }
 
-fn compatible_release_asset(assets: &[serde_json::Value], tag: &str) -> Option<&str> {
+fn compatible_release_asset<'a>(assets: &'a [serde_json::Value], tag: &str) -> Option<&'a str> {
     compatible_release_asset_for(assets, tag, std::env::consts::OS)
 }
 
