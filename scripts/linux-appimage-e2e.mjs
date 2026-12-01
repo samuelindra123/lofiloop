@@ -157,8 +157,9 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
       .filter((line) => line.includes("="))
       .map((line) => line.split("=")),
   );
+  phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
   const openX = Math.round(Number(geometry.X) + Number(geometry.WIDTH) - 55);
-  const openY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 26);
+  const openY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 43);
   if (!Number.isFinite(openX) || !Number.isFinite(openY)) {
     throw new Error(`Could not determine GTK Open button position: ${JSON.stringify(geometry)}`);
   }
