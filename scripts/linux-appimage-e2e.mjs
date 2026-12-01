@@ -172,9 +172,17 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
   phase(`clicking native picker ${selector}`);
   await withTimeout(driver.findElement(By.css(selector)).click(), 15_000, `click ${selector}`);
   await acceptNativePath(path, mainWindow, "native-file-dialog");
-  phase("waiting for selected path to appear in the frontend");
+  const basename = path.split(/[\\/]/).pop();
+  phase(`waiting for ${basename} to appear in the frontend`);
+  const selectedInDom = () => driver.executeScript((testId, name) => {
+    if (testId === "merge-add-files") {
+      return Array.from(document.querySelectorAll(".tracklist .name"))
+        .some((item) => item.textContent.trim() === name);
+    }
+    return document.querySelector(`[data-testid="${testId}"] .value`)?.textContent.trim() === name;
+  }, selector.match(/data-testid="([^"]+)"/)?.[1], basename);
   await withTimeout(
-    driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000),
+    driver.wait(async () => Boolean(await selectedInDom()), 20_000),
     30_000,
     "selected path DOM update",
   );
@@ -246,7 +254,9 @@ try {
   const mainWindow = xdo("getwindowfocus");
   phase("selecting video through the native GTK file dialog");
   await chooseNativePath(driver, '[data-testid="video-picker"]', join(fixtureDir, "video with audio.mp4"), mainWindow);
-  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("320×240"), 20_000);
+  await driver.wait(() => driver.executeScript(() =>
+    document.querySelector('[data-testid="video-picker"] .meta')?.textContent.includes("320×240") ?? false,
+  ), 20_000);
   phase("selecting replacement audio through the native GTK file dialog");
   await chooseNativePath(driver, '[data-testid="audio-picker"]', join(fixtureDir, "track 1.wav"), mainWindow);
   results.native_file_dialogs = { video: true, replacement_audio: true, metadata_probe: true };
@@ -286,14 +296,15 @@ try {
   results.media.push({ operation: "desktop video render", report: render, validation: renderValidation });
 
   await driver.findElement(By.css('[data-testid="tab-merge"]')).click();
-  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("Gabung lagu"), 10_000);
+  await driver.wait(until.elementLocated(By.css('[data-testid="merge-add-files"]')), 10_000);
   results.merge_page_loaded = true;
   const mergeWindow = xdo("getwindowfocus");
   phase("selecting merge tracks through native GTK file dialogs");
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 1.wav"), mergeWindow);
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 2.m4a"), mergeWindow);
-  const mergeBody = driver.findElement(By.css("body"));
-  const mergeTrackList = await mergeBody.getText();
+  const mergeTrackList = await driver.executeScript(
+    "return Array.from(document.querySelectorAll('.tracklist .name')).map((item) => item.textContent.trim())",
+  );
   if (mergeTrackList.indexOf("track 1.wav") < 0 || mergeTrackList.indexOf("track 2.m4a") < mergeTrackList.indexOf("track 1.wav")) {
     throw new Error("desktop merge UI did not preserve selected track order");
   }
@@ -304,12 +315,14 @@ try {
   await driver.wait(async () => {
     try {
       await access(mergeOutput);
-      return (await mergeBody.getText()).includes("Waktu proses");
+      return (await driver.executeScript(
+        "return document.querySelector('.summary')?.innerText.includes('Waktu proses') ?? false",
+      ));
     } catch {
       return false;
     }
   }, 120_000);
-  const mergeUi = await mergeBody.getText();
+  const mergeUi = await driver.executeScript("return document.querySelector('.summary')?.innerText || ''");
   if (!mergeUi.includes("48000 Hz · 2 kanal")) throw new Error("desktop merge UI reported an unexpected output format");
   const mergeValidation = validateMedia(mergeOutput, { duration: 8, video: "absent", audio: "required" });
   results.media.push({ operation: "desktop audio merge from UI", validation: mergeValidation });
