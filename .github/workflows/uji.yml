@@ -193,12 +193,13 @@ jobs:
           FFMPEG_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffmpeg
           FFPROBE_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffprobe
         run: |
+          set -o pipefail
           cargo install tauri-driver --locked --version 2.2.0
-          dbus-run-session -- xvfb-run -a bash -c '
+          timeout --signal=TERM --kill-after=15s 15m dbus-run-session -- xvfb-run -a bash -c '
             openbox --sm-disable >"$RUNNER_TEMP/lofiloop-openbox.log" 2>&1 &
             sleep 1
             exec node scripts/linux-appimage-e2e.mjs "$1"
-          ' _ "${{ steps.package.outputs.appimage }}"
+          ' _ "${{ steps.package.outputs.appimage }}" 2>&1 | tee ci-artifacts/appimage-e2e-console.log
 
       - name: Test native FUSE launch where the runner exposes FUSE
         if: success()

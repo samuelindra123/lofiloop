@@ -159,9 +159,15 @@ function sampleAppRss() {
 }
 
 let driver;
+function phase(message) {
+  console.log(`[appimage-e2e] ${new Date().toISOString()} ${message}`);
+}
+
 try {
+  phase("waiting for tauri-driver");
   await waitForDriver();
   const startupStarted = Date.now();
+  phase("starting packaged application session");
   driver = await newSession();
   await driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 });
   await driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000);
@@ -170,6 +176,7 @@ try {
   results.frontend_loaded = true;
   results.window_title = await driver.getTitle();
   await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-start.png"), Buffer.from(shot, "base64")));
+  phase("frontend loaded; checking packaged IPC and multimedia engine");
 
   results.ipc.platform = await invoke(driver, "app_platform");
   if (results.ipc.platform !== "linux") throw new Error(`expected Linux platform, got ${results.ipc.platform}`);
@@ -182,8 +189,10 @@ try {
   // Query X11 input focus directly. Xvfb runners do not necessarily start a
   // window manager, so the EWMH-based getactivewindow command is unavailable.
   const mainWindow = xdo("getwindowfocus");
+  phase("selecting video through the native GTK file dialog");
   await chooseNativePath(driver, '[data-testid="video-picker"]', join(fixtureDir, "video with audio.mp4"), mainWindow);
   await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("320×240"), 20_000);
+  phase("selecting replacement audio through the native GTK file dialog");
   await chooseNativePath(driver, '[data-testid="audio-picker"]', join(fixtureDir, "track 1.wav"), mainWindow);
   results.native_file_dialogs = { video: true, replacement_audio: true, metadata_probe: true };
   results.ipc.probe = await invoke(driver, "describe", { path: join(fixtureDir, "video with audio.mp4") });
@@ -212,7 +221,9 @@ try {
     silence_dbfs: -50,
     target: { height: null, fps: null },
   };
+  phase("starting packaged desktop video render");
   const render = await invoke(driver, "render", { opts: renderOptions });
+  phase("desktop video render returned; validating output");
   const progressEvents = await driver.executeScript("return window.__lofiloopProgress || []");
   if (!progressEvents.length) throw new Error("packaged desktop emitted no progress events during rendering");
   results.progress_event_count = progressEvents.length;
@@ -223,6 +234,7 @@ try {
   await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes("Gabung lagu"), 10_000);
   results.merge_page_loaded = true;
   const mergeWindow = xdo("getwindowfocus");
+  phase("selecting merge tracks through native GTK file dialogs");
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 1.wav"), mergeWindow);
   await chooseNativePath(driver, '[data-testid="merge-add-files"]', join(fixtureDir, "track 2.m4a"), mergeWindow);
   const mergeBody = driver.findElement(By.css("body"));
@@ -239,6 +251,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 500));
   if (xdo("getwindowfocus") !== mergeWindow) xdo("key", "Return");
   const mergeOutput = join(outputRoot, "gabungan_2_lagu.m4a");
+  phase("waiting for packaged desktop audio merge output");
   await driver.wait(async () => {
     try {
       await access(mergeOutput);
@@ -253,8 +266,10 @@ try {
   results.media.push({ operation: "desktop audio merge from UI", validation: mergeValidation });
   results.native_file_dialogs.merge_folder = true;
   results.merge_ui_report = mergeUi.slice(-2000);
+  phase("desktop audio merge returned; validating output");
 
   const invalidOutput = join(outputRoot, "failed render.mp4");
+  phase("checking invalid-input error and recovery");
   const failed = await driver.executeAsyncScript((opts, done) => {
     window.__TAURI__.core.invoke("render", { opts }).then(
       (value) => done({ ok: true, value }),
@@ -267,6 +282,7 @@ try {
   if (!results.job_idle_after_failure) throw new Error("failed rendering left the job lock set");
 
   const cancelOutput = join(outputRoot, "cancelled long render.mp4");
+  phase("starting long render for cancellation test");
   const cancelStart = await driver.executeScript((opts) => {
     window.__lofiloopCancelResult = null;
     window.__lofiloopCancelPromise = window.__TAURI__.core.invoke("render", { opts }).then(
@@ -295,6 +311,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!buildingUnit) throw new Error("render never reached FFmpeg unit construction for cancellation test");
+  phase("requesting render cancellation");
   await new Promise((resolve) => setTimeout(resolve, 250));
   await invoke(driver, "cancel_job");
   let cancelResult;
@@ -315,6 +332,7 @@ try {
     if (error.code !== "ENOENT") throw error;
   }
   results.cancellation.partial_output_removed = true;
+  phase("cancellation passed; capturing state and relaunching application");
   await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-after-operations.png"), Buffer.from(shot, "base64")));
 
   await driver.quit();
@@ -322,6 +340,7 @@ try {
   await driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 });
   await driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000);
   results.relaunch = true;
+  phase("packaged desktop E2E completed successfully");
   }
 } finally {
   if (rssInterval) clearInterval(rssInterval);
