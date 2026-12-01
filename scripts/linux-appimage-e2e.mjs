@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdir, writeFile, access } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -122,7 +122,7 @@ function xdo(...args) {
 }
 
 function typePath(path) {
-  phase("typing fixture path into the GTK location field");
+  phase("typing selected path into the GTK location field");
   xdo("key", "ctrl+a");
   xdo("type", "--clearmodifiers", "--delay", "10", path);
 }
@@ -136,11 +136,12 @@ function captureDesktop(name) {
 }
 
 async function acceptNativePath(path, mainWindow, screenshotPrefix) {
+  const selectingFolder = screenshotPrefix === "native-folder-dialog";
   phase(`native GTK dialog opened for ${screenshotPrefix}`);
   await new Promise((resolve) => setTimeout(resolve, 500));
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
-  typePath(path);
+  typePath(selectingFolder ? dirname(path) : path);
   captureDesktop(`${screenshotPrefix}-before-accept.png`);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
@@ -156,6 +157,16 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
       .map((line) => line.split("=")),
   );
   phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
+  if (selectingFolder) {
+    const folderX = Math.round(Number(geometry.X) + 350);
+    const folderY = Math.round(Number(geometry.Y) + 63);
+    phase(`selecting output folder row at ${folderX},${folderY}`);
+    xdo("mousemove", String(folderX), String(folderY));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    xdo("click", "1");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    captureDesktop(`${screenshotPrefix}-target-selected.png`);
+  }
   const actionX = Math.round(Number(geometry.X) + Number(geometry.WIDTH) - 55);
   const actionY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 43);
   if (!Number.isFinite(actionX) || !Number.isFinite(actionY)) {
