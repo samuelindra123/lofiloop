@@ -102,28 +102,54 @@ async function invoke(driver, command, args = {}) {
   return result.value;
 }
 
+function withTimeout(promise, timeoutMs, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} exceeded ${timeoutMs} ms`)), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function xdo(...args) {
-  const result = spawnSync("xdotool", args, { env, encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`xdotool ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
+  phase(`xdotool ${args.join(" ")}`);
+  const result = spawnSync("xdotool", args, { env, encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0) {
+    throw new Error(`xdotool ${args.join(" ")} failed: ${result.error?.message || result.stderr || result.stdout}`);
+  }
   return result.stdout.trim();
 }
 
 function pastePath(path) {
-  const result = spawnSync("xclip", ["-selection", "clipboard"], { env, input: path, encoding: "utf8" });
-  if (result.status !== 0) throw new Error(`xclip could not copy a dialog path: ${result.stderr || result.stdout}`);
+  phase("copying selected fixture path to X11 clipboard");
+  const result = spawnSync("xclip", ["-selection", "clipboard"], { env, input: path, encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0) {
+    throw new Error(`xclip could not copy a dialog path: ${result.error?.message || result.stderr || result.stdout}`);
+  }
   xdo("key", "ctrl+v");
 }
 
 async function chooseNativePath(driver, selector, path, mainWindow) {
-  await driver.findElement(By.css(selector)).click();
+  phase(`clicking native picker ${selector}`);
+  await withTimeout(driver.findElement(By.css(selector)).click(), 15_000, `click ${selector}`);
+  phase("native GTK dialog opened");
   await new Promise((resolve) => setTimeout(resolve, 500));
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
   pastePath(path);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
-  if (xdo("getwindowfocus") !== mainWindow) xdo("key", "Return");
-  await driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000);
+  const focusedWindow = xdo("getwindowfocus");
+  phase(`dialog returned; X11 focus is ${focusedWindow}`);
+  if (focusedWindow !== mainWindow) xdo("key", "Return");
+  phase("waiting for selected path to appear in the frontend");
+  await withTimeout(
+    driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000),
+    30_000,
+    "selected path DOM update",
+  );
+  phase("native picker selection confirmed in the frontend");
 }
 
 function validateMedia(path, { duration, video = "required", audio = "optional" }) {
@@ -346,7 +372,7 @@ try {
   if (rssInterval) clearInterval(rssInterval);
   sampleAppRss();
   results.peak_app_rss_kib = peakRssKiB || null;
-  if (driver) await driver.quit().catch(() => {});
+  if (driver) await withTimeout(driver.quit().catch(() => {}), 10_000, "WebDriver session shutdown").catch((error) => phase(error.message));
   driverProc.kill("SIGTERM");
   await new Promise((resolve) => setTimeout(resolve, 500));
   await writeFile(driverLog, driverText);
