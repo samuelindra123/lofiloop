@@ -162,7 +162,8 @@ async function acceptNativePath(path, mainWindow, screenshotPrefix) {
     throw new Error(`Could not determine GTK chooser action position: ${JSON.stringify(geometry)}`);
   }
   phase(`clicking GTK chooser confirmation button at ${actionX},${actionY}`);
-  xdo("mousemove", "--sync", String(actionX), String(actionY));
+  xdo("mousemove", String(actionX), String(actionY));
+  await new Promise((resolve) => setTimeout(resolve, 50));
   xdo("click", "1");
   await new Promise((resolve) => setTimeout(resolve, 300));
   captureDesktop(`${screenshotPrefix}-after-accept.png`);
