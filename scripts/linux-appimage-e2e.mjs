@@ -135,22 +135,20 @@ function captureDesktop(name) {
   }
 }
 
-async function chooseNativePath(driver, selector, path, mainWindow) {
-  phase(`clicking native picker ${selector}`);
-  await withTimeout(driver.findElement(By.css(selector)).click(), 15_000, `click ${selector}`);
-  phase("native GTK dialog opened");
+async function acceptNativePath(path, mainWindow, screenshotPrefix) {
+  phase(`native GTK dialog opened for ${screenshotPrefix}`);
   await new Promise((resolve) => setTimeout(resolve, 500));
   xdo("key", "ctrl+l");
   await new Promise((resolve) => setTimeout(resolve, 200));
   typePath(path);
-  captureDesktop("native-dialog-before-accept.png");
+  captureDesktop(`${screenshotPrefix}-before-accept.png`);
   xdo("key", "Return");
   await new Promise((resolve) => setTimeout(resolve, 500));
-  captureDesktop("native-dialog-after-first-enter.png");
+  captureDesktop(`${screenshotPrefix}-after-location-enter.png`);
   const focusedWindow = xdo("getwindowfocus");
   const focusedWindowName = xdo("getwindowname", focusedWindow);
   phase(`dialog returned; X11 focus is ${focusedWindow} (${focusedWindowName})`);
-  if (focusedWindow === mainWindow) throw new Error("GTK file dialog did not receive X11 focus");
+  if (focusedWindow === mainWindow) throw new Error("GTK chooser did not receive X11 focus");
   const geometry = Object.fromEntries(
     xdo("getwindowgeometry", "--shell", focusedWindow)
       .split(/\s+/)
@@ -158,16 +156,22 @@ async function chooseNativePath(driver, selector, path, mainWindow) {
       .map((line) => line.split("=")),
   );
   phase(`GTK dialog geometry ${JSON.stringify(geometry)}`);
-  const openX = Math.round(Number(geometry.X) + Number(geometry.WIDTH) - 55);
-  const openY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 43);
-  if (!Number.isFinite(openX) || !Number.isFinite(openY)) {
-    throw new Error(`Could not determine GTK Open button position: ${JSON.stringify(geometry)}`);
+  const actionX = Math.round(Number(geometry.X) + Number(geometry.WIDTH) - 55);
+  const actionY = Math.round(Number(geometry.Y) + Number(geometry.HEIGHT) - 43);
+  if (!Number.isFinite(actionX) || !Number.isFinite(actionY)) {
+    throw new Error(`Could not determine GTK chooser action position: ${JSON.stringify(geometry)}`);
   }
-  phase(`clicking enabled GTK Open button at ${openX},${openY}`);
-  xdo("mousemove", "--sync", String(openX), String(openY));
+  phase(`clicking GTK chooser confirmation button at ${actionX},${actionY}`);
+  xdo("mousemove", "--sync", String(actionX), String(actionY));
   xdo("click", "1");
   await new Promise((resolve) => setTimeout(resolve, 300));
-  captureDesktop("native-dialog-after-accept.png");
+  captureDesktop(`${screenshotPrefix}-after-accept.png`);
+}
+
+async function chooseNativePath(driver, selector, path, mainWindow) {
+  phase(`clicking native picker ${selector}`);
+  await withTimeout(driver.findElement(By.css(selector)).click(), 15_000, `click ${selector}`);
+  await acceptNativePath(path, mainWindow, "native-file-dialog");
   phase("waiting for selected path to appear in the frontend");
   await withTimeout(
     driver.wait(async () => (await driver.findElement(By.css("body")).getText()).includes(path.split(/[\\/]/).pop()), 20_000),
@@ -294,13 +298,7 @@ try {
     throw new Error("desktop merge UI did not preserve selected track order");
   }
   await driver.findElement(By.css('[data-testid="merge-start"]')).click();
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  xdo("key", "ctrl+l");
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  typePath(outputRoot);
-  xdo("key", "Return");
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  if (xdo("getwindowfocus") !== mergeWindow) xdo("key", "Return");
+  await acceptNativePath(outputRoot, mergeWindow, "native-folder-dialog");
   const mergeOutput = join(outputRoot, "gabungan_2_lagu.m4a");
   phase("waiting for packaged desktop audio merge output");
   await driver.wait(async () => {
