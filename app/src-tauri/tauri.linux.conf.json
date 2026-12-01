@@ -2,7 +2,7 @@
   "bundle": {
     "active": true,
     "targets": ["appimage"],
-    "category": "AudioVideo",
+    "category": "Video",
     "shortDescription": "Create seamless video loops and merge audio",
     "longDescription": "LofiLoop creates seamless video loops and merges audio using bundled FFmpeg tools.",
     "icon": ["icons/128x128.png", "icons/icon.png"],
