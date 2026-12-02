@@ -418,10 +418,22 @@ try {
   phase("cancellation passed; capturing state and relaunching application");
   await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-after-operations.png"), Buffer.from(shot, "base64")));
 
-  await driver.quit();
-  driver = await newSession();
-  await driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 });
-  await driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000);
+  phase("closing the packaged application WebDriver session");
+  await withTimeout(driver.quit(), 10_000, "first desktop session shutdown");
+  driver = null;
+  phase("starting a fresh packaged application WebDriver session");
+  driver = await withTimeout(newSession(), 60_000, "desktop relaunch session startup");
+  phase("waiting for the relaunched frontend");
+  await withTimeout(
+    driver.manage().setTimeouts({ script: 180_000, pageLoad: 30_000, implicit: 0 }),
+    10_000,
+    "relaunch WebDriver timeout configuration",
+  );
+  await withTimeout(
+    driver.wait(until.elementLocated(By.css('[data-testid="tab-loop"]')), 45_000),
+    50_000,
+    "relaunched frontend readiness",
+  );
   results.relaunch = true;
   phase("packaged desktop E2E completed successfully");
   }
