@@ -1,8 +1,71 @@
 {
-  "dibuat_pada": "2026-10-23T14:04:59.939Z",
+  "dibuat_pada": "2026-12-02T03:37:43.940Z",
   "sumber": "changelog+github",
-  "terbaru": "0.2.3",
+  "terbaru": "0.3.1",
   "versi": [
+    {
+      "versi": "0.3.1",
+      "tag": "v0.3.1",
+      "tanggal": "2026-12-02",
+      "bagian": [
+        {
+          "nama": "Ditambahkan",
+          "isi": [
+            "**Paket AppImage Linux x86_64** untuk aplikasi desktop Tauri, dengan frontend Svelte tertanam dan FFmpeg/FFprobe yang disertakan.",
+            "**Jalur software lintas platform** dengan libx264 dan AAC bawaan; QSV hanya digunakan setelah inisialisasi perangkat berhasil dan kembali ke libx264 jika tidak tersedia.",
+            "Pengaturan crossfade audio dan dukungan mematikan crossfade audio/video.",
+            "Uji AppImage desktop dan multimedia deterministik pada GitHub Actions."
+          ]
+        },
+        {
+          "nama": "Diperbaiki",
+          "isi": [
+            "Validasi tag rilis tidak lagi mengambil ulang refs tag setelah checkout penuh, sehingga tag rilis yang sudah ada tidak ditimpa saat pemeriksaan ancestry.",
+            "Lokasi konfigurasi dan data Linux mengikuti XDG, dan proses FFmpeg dapat dihentikan ketika pengguna membatalkan pekerjaan.",
+            "Hasil render diterbitkan dari berkas sementara yang lengkap, sehingga hasil lama tidak diganti sebelum proses baru berhasil.",
+            "Pemeriksa pembaruan memilih asset sesuai platform dan menggunakan perbandingan versi semantik.",
+            "Verifikasi checksum FFmpeg Windows kini gagal tertutup jika checksum tidak tersedia atau bentuknya tidak sah."
+          ]
+        },
+        {
+          "nama": "Catatan",
+          "isi": [
+            "Versi 0.3.1 membawa fitur Linux yang sama. Tag v0.3.0 tetap dipertahankan karena workflow validasinya berhenti sebelum menerbitkan release; aset tidak pernah dipublikasikan.",
+            "AppImage dibangun pada Ubuntu 22.04 x86_64. Persyaratan runtime dan distribusi yang lulus CI dicatat di README dan laporan rekayasa Linux.",
+            "Build FFmpeg Linux menyertakan libx264 berlisensi GPL. Rilis menyertakan pemberitahuan lisensi serta arsip kode sumber FFmpeg dan x264 yang sesuai.",
+            "Akselerasi perangkat keras dan performa pada laptop Pentium N5000 belum dianggap lulus sebelum ada pengukuran fisik."
+          ]
+        }
+      ],
+      "tautan_rilis": "https://github.com/samuelindra123/lofiloop/releases/tag/v0.3.1",
+      "berkas": [
+        {
+          "nama": "linux-multimedia-source.tar.xz",
+          "ukuran": 66280608,
+          "tautan": "https://github.com/samuelindra123/lofiloop/releases/download/v0.3.1/linux-multimedia-source.tar.xz"
+        },
+        {
+          "nama": "LofiLoop-0.3.1-linux-x86_64.AppImage",
+          "ukuran": 102492664,
+          "tautan": "https://github.com/samuelindra123/lofiloop/releases/download/v0.3.1/LofiLoop-0.3.1-linux-x86_64.AppImage"
+        },
+        {
+          "nama": "LofiLoop-0.3.1-portable.zip",
+          "ukuran": 84906248,
+          "tautan": "https://github.com/samuelindra123/lofiloop/releases/download/v0.3.1/LofiLoop-0.3.1-portable.zip"
+        },
+        {
+          "nama": "LofiLoop-Setup-0.3.1.exe",
+          "ukuran": 61434810,
+          "tautan": "https://github.com/samuelindra123/lofiloop/releases/download/v0.3.1/LofiLoop-Setup-0.3.1.exe"
+        },
+        {
+          "nama": "SHA256SUMS.txt",
+          "ukuran": 385,
+          "tautan": "https://github.com/samuelindra123/lofiloop/releases/download/v0.3.1/SHA256SUMS.txt"
+        }
+      ]
+    },
     {
       "versi": "0.2.3",
       "tag": "v0.2.3",
