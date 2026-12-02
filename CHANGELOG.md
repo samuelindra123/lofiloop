@@ -4,7 +4,7 @@ Semua perubahan penting pada proyek ini dicatat di berkas ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/),
 dan proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
-## [0.3.0] — 2026-12-01
+## [0.3.1] — 2026-12-02
 
 ### Ditambahkan
 
@@ -17,6 +17,8 @@ dan proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
 ### Diperbaiki
 
+- Validasi tag rilis tidak lagi mengambil ulang refs tag setelah checkout penuh, sehingga tag rilis yang sudah ada tidak ditimpa saat pemeriksaan ancestry.
+
 - Lokasi konfigurasi dan data Linux mengikuti XDG, dan proses FFmpeg dapat dihentikan
   ketika pengguna membatalkan pekerjaan.
 - Hasil render diterbitkan dari berkas sementara yang lengkap, sehingga hasil lama tidak
@@ -28,6 +30,8 @@ dan proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
 ### Catatan
 
+- Versi 0.3.1 membawa fitur Linux yang sama. Tag v0.3.0 tetap dipertahankan karena workflow validasinya berhenti sebelum menerbitkan release; aset tidak pernah dipublikasikan.
+
 - AppImage dibangun pada Ubuntu 22.04 x86_64. Persyaratan runtime dan distribusi yang lulus
   CI dicatat di README dan laporan rekayasa Linux.
 - Build FFmpeg Linux menyertakan libx264 berlisensi GPL. Rilis menyertakan pemberitahuan
@@ -35,7 +39,7 @@ dan proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 - Akselerasi perangkat keras dan performa pada laptop Pentium N5000 belum dianggap lulus
   sebelum ada pengukuran fisik.
 
-[0.3.0]: https://github.com/samuelindra123/lofiloop/releases/tag/v0.3.0
+[0.3.1]: https://github.com/samuelindra123/lofiloop/releases/tag/v0.3.1
 
 ## [0.2.3] — 2026-10-23
 

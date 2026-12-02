@@ -1,7 +1,7 @@
 {
   "identifier": "dev.lofiloop.desktop",
   "productName": "LofiLoop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "build": {
     "frontendDist": "../ui/dist"
   },

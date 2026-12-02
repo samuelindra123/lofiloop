@@ -349,29 +349,29 @@ mod tests {
     #[test]
     fn memilih_asset_tepat_untuk_tiap_platform() {
         let assets = vec![
-            serde_json::json!({"name": "LofiLoop-0.3.0-linux-x86_64.AppImage"}),
-            serde_json::json!({"name": "LofiLoop-Setup-0.3.0.exe"}),
-            serde_json::json!({"name": "LofiLoop-0.3.0-portable.zip"}),
+            serde_json::json!({"name": "LofiLoop-0.3.1-linux-x86_64.AppImage"}),
+            serde_json::json!({"name": "LofiLoop-Setup-0.3.1.exe"}),
+            serde_json::json!({"name": "LofiLoop-0.3.1-portable.zip"}),
         ];
         assert_eq!(
-            compatible_release_asset_for(&assets, "v0.3.0", "linux"),
-            Some("LofiLoop-0.3.0-linux-x86_64.AppImage")
+            compatible_release_asset_for(&assets, "v0.3.1", "linux"),
+            Some("LofiLoop-0.3.1-linux-x86_64.AppImage")
         );
         assert_eq!(
-            compatible_release_asset_for(&assets, "v0.3.0", "windows"),
-            Some("LofiLoop-Setup-0.3.0.exe")
+            compatible_release_asset_for(&assets, "v0.3.1", "windows"),
+            Some("LofiLoop-Setup-0.3.1.exe")
         );
         assert_eq!(
-            compatible_release_asset_for(&assets, "v0.3.0", "freebsd"),
+            compatible_release_asset_for(&assets, "v0.3.1", "freebsd"),
             None
         );
     }
 
     #[test]
     fn tidak_memilih_windows_asset_sebagai_pembaruan_linux() {
-        let assets = vec![serde_json::json!({"name": "LofiLoop-Setup-0.3.0.exe"})];
+        let assets = vec![serde_json::json!({"name": "LofiLoop-Setup-0.3.1.exe"})];
         assert_eq!(
-            compatible_release_asset_for(&assets, "v0.3.0", "linux"),
+            compatible_release_asset_for(&assets, "v0.3.1", "linux"),
             None
         );
     }
