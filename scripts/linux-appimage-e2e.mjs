@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, writeFile, access, copyFile } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, writeFile, readFile, access, copyFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -60,26 +61,36 @@ if ((process.env.LOFILOOP_APPIMAGE_MODE ?? "extract") === "extract") {
   delete env.APPIMAGE_EXTRACT_AND_RUN;
 }
 const driverLog = join(tempRoot, "tauri-driver.log");
-const driverProc = spawn("tauri-driver", ["--port", "4444"], { env, stdio: ["ignore", "pipe", "pipe"] });
-let driverText = "";
-for (const stream of [driverProc.stdout, driverProc.stderr]) {
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk) => {
-    driverText += chunk;
-  });
+const driverLogFd = openSync(driverLog, "w");
+let driverProc;
+try {
+  // Keep child output in a file instead of pipes. The relaunched GTK process can
+  // inherit the driver's pipe descriptors and keep Node alive after the suite
+  // has written its successful report.
+  driverProc = spawn("tauri-driver", ["--port", "4444"], { env, stdio: ["ignore", driverLogFd, driverLogFd] });
+} finally {
+  closeSync(driverLogFd);
+}
+
+async function driverOutput() {
+  try {
+    return await readFile(driverLog, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 async function waitForDriver() {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (driverProc.exitCode !== null) throw new Error(`tauri-driver exited: ${driverText}`);
+    if (driverProc.exitCode !== null) throw new Error(`tauri-driver exited: ${await driverOutput()}`);
     try {
       const response = await fetch("http://127.0.0.1:4444/status");
       if (response.ok) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`tauri-driver did not become ready: ${driverText}`);
+  throw new Error(`tauri-driver did not become ready: ${await driverOutput()}`);
 }
 
 async function newSession() {
@@ -443,12 +454,37 @@ try {
   sampleAppRss();
   results.peak_app_rss_kib = peakRssKiB || null;
   if (driver) await withTimeout(driver.quit().catch(() => {}), 10_000, "WebDriver session shutdown").catch((error) => phase(error.message));
-  driverProc.kill("SIGTERM");
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  await writeFile(driverLog, driverText);
-  await writeFile(join(artifactDir, "tauri-driver.log"), driverText);
+  if (driverProc.exitCode === null && driverProc.signalCode === null) {
+    const gracefulExit = new Promise((resolve) => {
+      const onExit = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        driverProc.removeListener("exit", onExit);
+        resolve(false);
+      }, 2_000);
+      driverProc.once("exit", onExit);
+      driverProc.kill("SIGTERM");
+    });
+    if (!(await gracefulExit) && driverProc.exitCode === null && driverProc.signalCode === null) {
+      const forcedExit = new Promise((resolve) => {
+        const onExit = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          driverProc.removeListener("exit", onExit);
+          resolve(false);
+        }, 2_000);
+        driverProc.once("exit", onExit);
+        driverProc.kill("SIGKILL");
+      });
+      if (!(await forcedExit)) phase("tauri-driver did not report exit after SIGKILL");
+    }
+  }
+  await copyFile(driverLog, join(artifactDir, "tauri-driver.log")).catch(() => {});
   await writeFile(reportPath, JSON.stringify(results, null, 2) + "\n");
-  if (driverProc.exitCode === null) driverProc.kill("SIGKILL");
 }
 
 console.log(JSON.stringify(results, null, 2));
