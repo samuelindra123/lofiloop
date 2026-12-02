@@ -7,7 +7,7 @@
 ; Versi dan jalur berkas diberikan lewat /D saat kompilasi, lihat build-installer.ps1.
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\release\lofiloop-app.exe"

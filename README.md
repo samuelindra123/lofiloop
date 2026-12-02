@@ -98,12 +98,12 @@ WebKitGTK 4.1, dan dependensi desktop yang disediakan distribusi. Build rilis di
 Ubuntu 22.04. Ubuntu 22.04/24.04 dan Debian 13 menjadi lingkungan kualifikasi CI; sistem lain
 belum dianggap teruji.
 
-Unduh `LofiLoop-0.3.0-linux-x86_64.AppImage` dari
+Unduh `LofiLoop-0.3.1-linux-x86_64.AppImage` dari
 [rilis GitHub](https://github.com/samuelindra123/lofiloop/releases/latest), lalu jalankan:
 
 ```bash
-chmod +x LofiLoop-0.3.0-linux-x86_64.AppImage
-./LofiLoop-0.3.0-linux-x86_64.AppImage
+chmod +x LofiLoop-0.3.1-linux-x86_64.AppImage
+./LofiLoop-0.3.1-linux-x86_64.AppImage
 ```
 
 FFmpeg dan FFprobe x86_64 disertakan; pengguna tidak perlu memasang FFmpeg atau mengunduh
@@ -114,7 +114,7 @@ AppImage memakai FUSE 2 untuk pemasangan langsung jika runtime distribusi menyed
 Jika FUSE tidak tersedia, coba mode ekstrak-jalankan:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./LofiLoop-0.3.0-linux-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./LofiLoop-0.3.1-linux-x86_64.AppImage
 ```
 
 Mode tersebut mengekstrak paket ke direktori sementara setiap kali dijalankan. Aplikasi
@@ -321,7 +321,7 @@ dijalankan lagi. Karena itu pemasangan tetap dilakukan pengguna.
 
 ## Hasil pengukuran
 
-Angka lengkap ada di [docs/benchmark.md](docs/benchmark.md). Ini pengukuran historis pada Windows 11, Intel Pentium Silver N5000, RAM 3,8 GB; angka tersebut bukan hasil Linux CI dan bukan pengukuran rilis 0.3.0.
+Angka lengkap ada di [docs/benchmark.md](docs/benchmark.md). Ini pengukuran historis pada Windows 11, Intel Pentium Silver N5000, RAM 3,8 GB; angka tersebut bukan hasil Linux CI dan bukan pengukuran rilis 0.3.1.
 
 | Skenario | Waktu | Catatan |
 |---|---|---|
