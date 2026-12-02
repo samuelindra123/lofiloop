@@ -1,112 +1,341 @@
 name: Uji
 
-# Dijalankan untuk setiap dorongan ke branch utama dan setiap pull request.
-# Ini yang menggantikan kebiasaan "coba dulu di laptop": kalau kode tidak lolos
-# di sini, tidak ada yang perlu dibangun.
 on:
   push:
     branches: [main]
   pull_request:
   workflow_call:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: uji-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
 jobs:
-  rust:
-    name: Rust — format, clippy, uji
+  windows-quality:
+    name: Windows — Rust, UI, regression build
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Siapkan toolchain Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
 
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1 # v2.8.1
 
-      - name: Siapkan Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: app/ui/package-lock.json
 
-      # `app/src-tauri` punya build script Tauri yang membaca `frontendDist`
-      # (`../ui/dist`) saat dikompilasi. Tanpa folder itu, `cargo clippy` dan
-      # `cargo test` gagal di `generate_context!`. Jadi frontend dibangun lebih dulu.
-      - name: Pasang dependensi frontend
+      - name: Install frontend dependencies from lockfile
         working-directory: app/ui
         run: npm ci
 
-      - name: Bangun frontend untuk build script Tauri
+      - name: Build production frontend
         working-directory: app/ui
         run: npm run build
 
-      - name: Format
+      - name: Rust format
         run: cargo fmt --all -- --check
 
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Uji
-        run: cargo test --workspace
+      - name: Rust workspace tests
+        run: cargo test --workspace --locked
 
-  ui:
-    name: UI — periksa isi dan build Vite
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Siapkan Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: app/ui/package-lock.json
-
-      - name: Pasang dependensi
-        working-directory: app/ui
-        run: npm ci
-
-      - name: Build frontend
-        working-directory: app/ui
-        run: npm run build
-
-  aplikasi:
-    name: Aplikasi — bangun exe release
-    runs-on: windows-latest
-    needs: [rust]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Siapkan toolchain Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Siapkan Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: app/ui/package-lock.json
-
-      - name: Pasang dependensi frontend
-        working-directory: app/ui
-        run: npm ci
-
-      - name: Bangun frontend dan aplikasi
+      - name: Build Windows desktop regression executable
         shell: pwsh
         run: ./scripts/build-app.ps1 -Release
 
-      - name: Simpan exe
-        uses: actions/upload-artifact@v4
+      - name: Upload Windows executable and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lofiloop-app-exe
-          path: target/release/lofiloop-app.exe
-          retention-days: 7
+          name: lofiloop-windows-regression-${{ github.run_id }}
+          path: |
+            target/release/lofiloop-app.exe
+            target/release/lofiloop-app.pdb
+          if-no-files-found: ignore
+          retention-days: 14
+
+  linux-appimage:
+    name: Linux — engine, multimedia, AppImage, desktop E2E
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          target: x86_64-unknown-linux-gnu
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1 # v2.8.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/ui/package-lock.json
+
+      - name: Install pinned Linux toolchain and Tauri runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'deb-src http://archive.ubuntu.com/ubuntu jammy main universe multiverse restricted' | sudo tee /etc/apt/sources.list.d/lofiloop-source.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl file g++ gpg git libayatana-appindicator3-dev \
+            libfuse2 libgtk-3-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev libxkbcommon-dev librsvg2-dev \
+            nasm openbox patchelf pkg-config python3 python3-numpy scrot webkit2gtk-driver \
+            wget xauth xdg-utils xdotool xz-utils xvfb yasm dbus-x11
+          mkdir -p "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
+          cd "$RUNNER_TEMP/lofiloop-ffmpeg-9.1"
+          apt-get source x264=2:0.163.3060+git5db6aa6-2build1
+
+      - name: Install frontend dependencies from lockfile
+        working-directory: app/ui
+        run: npm ci
+
+      - name: Build embedded Svelte frontend
+        working-directory: app/ui
+        run: npm run build
+
+      - name: Build and authenticate bundled FFmpeg and FFprobe
+        run: ./scripts/build-linux-ffmpeg.sh
+
+      - name: Rust format, lint, and workspace tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+
+      - name: Build Linux CLI
+        run: cargo build --release --locked -p lofiloop-cli
+
+      - name: Run deterministic multimedia and failure-recovery matrix
+        run: ./scripts/linux-media-smoke.sh
+
+      - name: Package exact corresponding FFmpeg and x264 sources
+        run: |
+          mkdir -p ci-artifacts
+          ./scripts/package-linux-multimedia-sources.sh ci-artifacts/linux-multimedia-source.tar.xz
+
+      - name: Check video and audio loop seams
+        env:
+          FFMPEG_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffmpeg
+          FFPROBE_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffprobe
+        run: |
+          python3 scripts/verify_output.py "$LOFILOOP_TEST_FIXTURES/loop external audio replace.mp4" \
+            --unit-video 84 --fps 24 --unit-audio 3.5 --audio-xfade 0.5 --video-sec 18 --audio-sec 18
+
+      - name: Build production Linux AppImage
+        working-directory: app/src-tauri
+        run: ../../app/ui/node_modules/.bin/tauri build --config tauri.linux.conf.json --bundles appimage
+
+      - name: Validate AppImage structure, ELF files, resources, and desktop entry
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' app/src-tauri/Cargo.toml | head -n 1)
+          built=$(find target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          test -n "$built"
+          mkdir -p ci-artifacts/appimage-extract ci-artifacts/gui
+          install -m 0755 "$built" "ci-artifacts/LofiLoop-${source_version}-linux-x86_64.AppImage"
+          appimage="$GITHUB_WORKSPACE/ci-artifacts/LofiLoop-${source_version}-linux-x86_64.AppImage"
+          file "$appimage" | tee ci-artifacts/appimage-file.txt
+          file "$appimage" | grep -qi 'x86-64\|x86_64'
+          (cd ci-artifacts/appimage-extract && "$appimage" --appimage-extract) | tee ci-artifacts/extract.log
+          root="$GITHUB_WORKSPACE/ci-artifacts/appimage-extract/squashfs-root"
+          test -x "$root/AppRun"
+          desktop=$(find "$root" -type f -name '*.desktop' -print -quit)
+          test -n "$desktop"
+          grep -Eq '^Exec=.*lofiloop' "$desktop"
+          grep -Eq '^Icon=' "$desktop"
+          ffmpeg=$(find "$root" -type f -path '*/ffmpeg/ffmpeg' -print -quit)
+          ffprobe=$(find "$root" -type f -path '*/ffmpeg/ffprobe' -print -quit)
+          test -n "$ffmpeg" && test -n "$ffprobe"
+          test -x "$ffmpeg" && test -x "$ffprobe"
+          readelf -h "$ffmpeg" | grep -q 'Advanced Micro Devices X86-64'
+          dynamic="$(readelf -d "$ffmpeg")"
+          grep -q '\$ORIGIN' <<<"$dynamic"
+          encoders="$("$ffmpeg" -hide_banner -encoders 2>&1)"
+          grep -q libx264 <<<"$encoders"
+          grep -q 'AAC (Advanced Audio Coding)' <<<"$encoders"
+          "$ffprobe" -hide_banner -version >/dev/null
+          ffmpeg_dependencies="$(ldd "$ffmpeg")"
+          ffprobe_dependencies="$(ldd "$ffprobe")"
+          printf '%s\n' "$ffmpeg_dependencies" | tee ci-artifacts/ffmpeg-ldd.txt
+          printf '%s\n' "$ffprobe_dependencies" | tee ci-artifacts/ffprobe-ldd.txt
+          if grep -q 'not found' <<<"$ffmpeg_dependencies"; then exit 1; fi
+          if grep -q 'not found' <<<"$ffprobe_dependencies"; then exit 1; fi
+          cp "$desktop" ci-artifacts/desktop-entry.desktop
+          du -b "$appimage" | tee ci-artifacts/appimage-size.txt
+          echo "appimage=$appimage" >> "$GITHUB_OUTPUT"
+
+      - name: Install Tauri WebDriver and run packaged desktop E2E
+        env:
+          LOFILOOP_APPIMAGE_MODE: extract
+          LOFILOOP_E2E_REPORT: ${{ github.workspace }}/ci-artifacts/appimage-e2e.json
+          LOFILOOP_E2E_ARTIFACT_DIR: ${{ github.workspace }}/ci-artifacts/gui
+          FFMPEG_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffmpeg
+          FFPROBE_BIN: ${{ github.workspace }}/app/src-tauri/resources/ffmpeg/ffprobe
+        run: |
+          set -o pipefail
+          cargo install tauri-driver --locked --version 2.2.0
+          timeout --signal=TERM --kill-after=15s 15m dbus-run-session -- xvfb-run -a bash -c '
+            openbox --sm-disable >"$RUNNER_TEMP/lofiloop-openbox.log" 2>&1 &
+            sleep 1
+            exec node scripts/linux-appimage-e2e.mjs "$1"
+          ' _ "${{ steps.package.outputs.appimage }}" 2>&1 | tee ci-artifacts/appimage-e2e-console.log
+
+      - name: Test native FUSE launch where the runner exposes FUSE
+        if: success()
+        env:
+          LOFILOOP_APPIMAGE_MODE: native
+          LOFILOOP_LAUNCH_ONLY: '1'
+          LOFILOOP_E2E_REPORT: ${{ github.workspace }}/ci-artifacts/fuse-launch.json
+          LOFILOOP_E2E_ARTIFACT_DIR: ${{ github.workspace }}/ci-artifacts/gui-fuse
+        shell: bash
+        run: |
+          if [[ -c /dev/fuse && -r /dev/fuse && -w /dev/fuse ]]; then
+            mkdir -p ci-artifacts/gui-fuse
+            cargo install tauri-driver --locked --version 2.2.0
+            dbus-run-session -- xvfb-run -a bash -c '
+              openbox --sm-disable >"$RUNNER_TEMP/lofiloop-openbox-fuse.log" 2>&1 &
+              sleep 1
+              exec node scripts/linux-appimage-e2e.mjs "$1"
+            ' _ "${{ steps.package.outputs.appimage }}"
+          else
+            printf 'Native FUSE launch unavailable on this GitHub-hosted runner; extract-and-run E2E is mandatory and separate.\n' | tee ci-artifacts/fuse-launch-unavailable.txt
+          fi
+
+      - name: Collect multimedia fixtures and reports
+        if: always()
+        shell: bash
+        run: |
+          if [[ -d "$RUNNER_TEMP/lofiloop-media-${GITHUB_RUN_ID}" ]]; then
+            mkdir -p ci-artifacts/media
+            cp -a "$RUNNER_TEMP/lofiloop-media-${GITHUB_RUN_ID}/." ci-artifacts/media/
+          fi
+
+      - name: Upload AppImage, desktop evidence, and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lofiloop-linux-validation-${{ github.run_id }}
+          path: ci-artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload lightweight Linux diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lofiloop-linux-diagnostics-${{ github.run_id }}
+          path: |
+            ci-artifacts/appimage-e2e-console.log
+            ci-artifacts/appimage-e2e.json
+            ci-artifacts/appimage-size.txt
+            ci-artifacts/fuse-launch-unavailable.txt
+            ci-artifacts/gui/**
+            ci-artifacts/media/reports/**
+          if-no-files-found: warn
+          retention-days: 30
+
+  linux-runtime-compatibility:
+    name: Linux runtime container — ${{ matrix.image }}
+    runs-on: ubuntu-22.04
+    needs: [linux-appimage]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            name: Ubuntu 24.04
+          - image: debian:trixie
+            name: Debian 13
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lofiloop-linux-validation-${{ github.run_id }}
+          path: ci-artifacts
+
+      - name: Run extracted AppImage in ${{ matrix.name }} runtime container
+        env:
+          IMAGE: ${{ matrix.image }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/ci-artifacts:/artifacts" \
+            -e DISPLAY=:99 \
+            "$IMAGE" bash -lc '
+              set -euo pipefail
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates dbus-x11 libayatana-appindicator3-1 libfuse2t64 libssl3t64 libwebkit2gtk-4.1-0 libxdo3 librsvg2-2 xauth xdg-utils xvfb
+              appimage=$(find /artifacts -maxdepth 1 -type f -name "LofiLoop-*-linux-x86_64.AppImage" -print -quit)
+              test -n "$appimage"
+              chmod +x "$appimage"
+              "$appimage" --appimage-extract >/artifacts/runtime-extract.log
+              root=$(pwd)/squashfs-root
+              ffmpeg=$(find "$root" -type f -path "*/ffmpeg/ffmpeg" -print -quit)
+              test -n "$ffmpeg"
+              dependencies=$(ldd "$ffmpeg")
+              if grep -q "not found" <<<"$dependencies"; then printf "%s\n" "$dependencies"; exit 1; fi
+              set +e
+              LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 APPIMAGE_EXTRACT_AND_RUN=1 timeout -s TERM 20s xvfb-run -a dbus-run-session -- "$appimage" >/artifacts/runtime-gui.log 2>&1
+              status=$?
+              set -e
+              if [[ "$status" -ne 124 && "$status" -ne 143 ]]; then cat /artifacts/runtime-gui.log; exit 1; fi
+              printf "AppImage process remained live under Xvfb for 20 seconds (container runtime smoke).\\n"
+            '
+
+  website-quality:
+    name: Website — locked dependencies, checks, and production build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Enable the pinned pnpm version
+        working-directory: website
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.14.0 --activate
+
+      - name: Install locked website dependencies
+        working-directory: website
+        run: pnpm install --frozen-lockfile
+
+      - name: Build website with published GitHub release data
+        working-directory: website
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm run build
+
+      - name: Check website data, links, and accessibility cues
+        working-directory: website
+        run: |
+          pnpm run periksa
+          pnpm run uji

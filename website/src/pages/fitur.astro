@@ -18,6 +18,7 @@ import versi from "../data/versi.json";
  *    orang sebelum memutuskan.
  */
 const terbaru = versi.versi[0];
+const appImage = terbaru.berkas.find((b) => b.nama.endsWith(".AppImage"));
 
 const audioPilihan = [
   { nama: "Ganti", arti: "Suara video dibuang, audio pilihanmu dipakai", bawaan: true },
@@ -40,8 +41,10 @@ const pengaruhUkuran = [
 
 const batasan = [
   {
-    judul: "Hanya Windows 10 dan 11",
-    isi: "Belum ada versi macOS atau Linux, dan tidak ada rencana membangunnya dalam waktu dekat.",
+    judul: appImage ? "Windows dan Linux x86_64" : "Windows",
+    isi: appImage
+      ? "Windows tersedia sebagai installer dan ZIP portabel. Linux tersedia sebagai AppImage x86_64; runtime CI memakai Ubuntu 22.04, sedangkan Ubuntu 24.04 dan Debian 13 hanya diperiksa di kontainer. FUSE dan desktop fisik distro lain perlu diuji pada mesin pengguna."
+      : "Windows tersedia sebagai installer dan ZIP portabel.",
   },
   {
     judul: "Tidak ada penyuntingan klip",

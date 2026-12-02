@@ -13,7 +13,7 @@ use lofiloop_engine::render::{render as run_render, RenderOptions, RenderReport}
 use lofiloop_engine::video;
 use lofiloop_engine::{config, machine, probe, setup, Config, Ctx, Ffmpeg};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Crossfade video bawaan, dipakai untuk menghitung batas panjang loop saat berkas dipilih.
 ///
@@ -25,6 +25,7 @@ const XFADE_VIDEO_DEFAULT: f64 = 2.0;
 struct Session {
     cancel: Mutex<Option<Arc<AtomicBool>>>,
     running: Mutex<bool>,
+    #[cfg(windows)]
     setup_running: Mutex<bool>,
 }
 
@@ -111,16 +112,25 @@ fn discover_ffmpeg() -> Result<Ffmpeg, String> {
 fn check_engine() -> EngineStatus {
     match discover_ffmpeg() {
         Ok(ff) => {
-            if !ff.has_encoder("libx264") && !ff.has_encoder("h264_qsv") {
+            if !ff.has_encoder("libx264") {
                 return EngineStatus {
                     ok: false,
-                    detail: "FFmpeg tidak punya encoder H.264".into(),
+                    detail: "FFmpeg tidak punya encoder software libx264".into(),
                 };
             }
             if !ff.has_encoder("aac") {
                 return EngineStatus {
                     ok: false,
                     detail: "FFmpeg tidak punya encoder AAC".into(),
+                };
+            }
+            if ff
+                .probe_text(&["-hide_banner".into(), "-version".into()])
+                .is_err()
+            {
+                return EngineStatus {
+                    ok: false,
+                    detail: "FFprobe tidak bisa dijalankan untuk membaca metadata media".into(),
                 };
             }
             EngineStatus {
@@ -161,28 +171,44 @@ async fn install_ffmpeg(
     app: AppHandle,
     state: State<'_, Session>,
 ) -> Result<setup::InstallReport, String> {
-    if *state.setup_running.lock().unwrap() {
-        return Err("pemasangan sedang berjalan".into());
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state);
+        Err(
+            "FFmpeg disertakan pada paket Linux; unduhan otomatis hanya tersedia di Windows."
+                .into(),
+        )
     }
-    *state.setup_running.lock().unwrap() = true;
+    #[cfg(windows)]
+    {
+        if *state.setup_running.lock().unwrap() {
+            return Err("pemasangan sedang berjalan".into());
+        }
+        *state.setup_running.lock().unwrap() = true;
 
-    let app_for_task = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        setup::download_and_install(|p| {
-            let _ = app_for_task.emit("download-progress", p);
+        let app_for_task = app.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            setup::download_and_install(|p| {
+                let _ = app_for_task.emit("download-progress", p);
+            })
+            .map_err(|e| e.to_string())
         })
-        .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string());
+        .await
+        .map_err(|e| e.to_string());
 
-    *state.setup_running.lock().unwrap() = false;
+        *state.setup_running.lock().unwrap() = false;
 
-    let report: setup::InstallReport = result??;
-    let mut cfg = Config::load();
-    cfg.ffmpeg_dir = Some(report.dir.clone());
-    cfg.save().map_err(|e| e.to_string())?;
-    Ok(report)
+        let report: setup::InstallReport = result??;
+        let mut cfg = Config::load();
+        cfg.ffmpeg_dir = Some(report.dir.clone());
+        cfg.save().map_err(|e| e.to_string())?;
+        Ok(report)
+    }
+}
+
+#[tauri::command]
+fn app_platform() -> String {
+    std::env::consts::OS.to_string()
 }
 
 #[tauri::command]
@@ -339,10 +365,13 @@ async fn render(
     state: State<'_, Session>,
     opts: RenderOptions,
 ) -> Result<RenderSummary, String> {
-    if *state.running.lock().unwrap() {
-        return Err("masih ada render yang berjalan".into());
+    {
+        let mut running = state.running.lock().unwrap();
+        if *running {
+            return Err("masih ada render yang berjalan".into());
+        }
+        *running = true;
     }
-    *state.running.lock().unwrap() = true;
 
     let cancel = Arc::new(AtomicBool::new(false));
     *state.cancel.lock().unwrap() = Some(cancel.clone());
@@ -366,10 +395,13 @@ async fn render(
         let ctx = Ctx::with_progress(&work_dir, reporter, cancel).map_err(|e| e.to_string())?;
         run_render(&ctx, &opts, ffmpeg_dir.as_deref()).map_err(|e| e.to_string())
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
     *state.running.lock().unwrap() = false;
     *state.cancel.lock().unwrap() = None;
+
+    let result = result.map_err(|e| {
+        format!("pekerjaan berhenti tak terduga: {e}. Status sudah direset, silakan coba lagi.")
+    })?;
 
     let _ = app.emit(
         "progress",
@@ -491,11 +523,9 @@ async fn open_url(url: String) -> Result<(), String> {
         return Err("alamat mengandung karakter yang tidak diizinkan".into());
     }
 
-    // PowerShell dipanggil dengan daftar argumen, bukan lewat penyusunan satu baris perintah.
-    // Dengan begitu isi `url` tidak pernah diurai ulang oleh shell, jadi tidak ada cara
-    // menyisipkan perintah lewat alamat.
     tauri::async_runtime::spawn_blocking(move || {
-        lofiloop_engine::proc::command_str("powershell")
+        #[cfg(windows)]
+        let result = lofiloop_engine::proc::command_str("powershell")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
@@ -504,7 +534,16 @@ async fn open_url(url: String) -> Result<(), String> {
                 "-FilePath",
                 &url,
             ])
-            .status()
+            .status();
+        #[cfg(target_os = "linux")]
+        let result = lofiloop_engine::proc::command_str("xdg-open")
+            .arg(&url)
+            .status();
+        #[cfg(target_os = "macos")]
+        let result = lofiloop_engine::proc::command_str("open")
+            .arg(&url)
+            .status();
+        result
             .map_err(|e| format!("tidak bisa membuka peramban: {e}"))?
             .success()
             .then_some(())
@@ -518,12 +557,31 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Session::default())
+        .setup(|app| {
+            if let Ok(dir) = app
+                .path()
+                .resolve("ffmpeg", tauri::path::BaseDirectory::Resource)
+            {
+                let executable = if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                };
+                if dir.join(executable).is_file() {
+                    // Tauri resolves this from the mounted AppImage or extracted bundle.
+                    // The resource directory is read-only in the mounted AppImage.
+                    std::env::set_var("LOFILOOP_BUNDLED_FFMPEG_DIR", dir);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             check_engine,
             inspect_machine,
             load_config,
             save_config,
             install_ffmpeg,
+            app_platform,
             describe,
             merge_songs,
             pick_folder,

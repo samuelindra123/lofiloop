@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * Memeriksa bahwa `src/data/versi.json` sesuai dengan `CHANGELOG.md`.
+ * Memeriksa bahwa `src/data/versi.json` cocok dengan rilis yang sudah terbit di changelog.
  *
  * Gunanya bukan memastikan berkasnya ada, melainkan menangkap keadaan yang paling mudah
- * terjadi: changelog sudah berisi versi baru tetapi data versi belum disusun ulang. Kalau
- * itu terjadi, halaman rilis akan menampilkan versi lama tanpa ada yang memberi tahu.
+ * terjadi: changelog sudah berisi kandidat versi baru tetapi data versi hanya memuat rilis
+ * yang sudah diterbitkan. Kandidat terbaru boleh belum ada di data; versi lama yang sudah
+ * terbit tetap harus lengkap dan berurutan.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -35,17 +36,19 @@ if (diChangelog.length === 0) {
 
 const diData = data.versi.map((v) => v.versi);
 
-// Setiap versi di changelog harus ada di data, dan sebaliknya.
-for (const v of diChangelog) {
-  if (!diData.includes(v)) masalah.push(`versi ${v} ada di changelog tetapi tidak ada di versi.json`);
-}
-for (const v of diData) {
-  if (!diChangelog.includes(v)) masalah.push(`versi ${v} ada di versi.json tetapi tidak di changelog`);
-}
-
-// Urutan harus sama, karena halaman menampilkan versi terbaru lebih dulu.
-if (diData.join(",") !== diChangelog.join(",")) {
-  masalah.push(`urutan versi berbeda.\n    changelog: ${diChangelog.join(", ")}\n    versi.json: ${diData.join(", ")}`);
+// Kandidat belum terbit hanya boleh mendahului versi terbaru yang sudah masuk data.
+// Semua versi sejak rilis terbaru harus ada dan berurutan agar riwayat terbit tidak hilang.
+const indeksRilisTerbaru = diChangelog.indexOf(diData[0]);
+if (indeksRilisTerbaru < 0) {
+  masalah.push(`versi terbaru di versi.json (${diData[0]}) tidak ditemukan di changelog`);
+} else {
+  const rilisDalamChangelog = diChangelog.slice(indeksRilisTerbaru);
+  if (diData.join(",") !== rilisDalamChangelog.join(",")) {
+    masalah.push(
+      `versi terbit harus cocok dan berurutan setelah ${diData[0]}.\n` +
+        `    changelog: ${rilisDalamChangelog.join(", ")}\n    versi.json: ${diData.join(", ")}`,
+    );
+  }
 }
 
 // Versi teratas harus sama dengan yang tertulis di field terbaru.
@@ -91,5 +94,5 @@ if (masalah.length > 0) {
 }
 
 console.log(
-  `versi.json sesuai changelog: ${diData.length} versi, terbaru ${data.terbaru} (sumber: ${data.sumber})`,
+  `versi.json sesuai rilis terbit: ${diData.length} versi, terbaru ${data.terbaru} (sumber: ${data.sumber})`,
 );

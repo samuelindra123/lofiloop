@@ -4,6 +4,10 @@
 node_modules
 /app/ui/dist
 /app/src-tauri/target
+/app/src-tauri/resources/ffmpeg/
+/app/src-tauri/resources/licenses/
+/ci-artifacts/
+/linux-multimedia-source.tar.xz
 
 # Hasil build installer: besar (ratusan MB) dan bisa dibuat ulang kapan saja.
 dist-installer/

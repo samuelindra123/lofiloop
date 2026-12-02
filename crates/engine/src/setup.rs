@@ -1,7 +1,7 @@
 //! Unduh dan pasang ffmpeg otomatis ke folder data aplikasi.
 //!
-//! Sumber: build Windows resmi dari gyan.dev (LGPL/GPL, tergantung build).
-//! Alur: unduh zip -> periksa SHA256 dari berkas .sha256 di sebelahnya -> ekstrak -> cari
+//! Sumber: build Windows dari gyan.dev (LGPL/GPL, tergantung build).
+//! Alur: unduh zip -> wajib periksa SHA256 dari berkas .sha256 di sebelahnya -> ekstrak -> cari
 //! folder berisi ffmpeg.exe -> kembalikan lokasinya.
 
 use std::path::{Path, PathBuf};
@@ -48,22 +48,21 @@ where
         fraction: Some(0.0),
     });
 
-    let expected = fetch_text(SHA_URL)
-        .ok()
-        .and_then(|text| text.split_whitespace().next().map(str::to_string));
+    let expected = fetch_text(SHA_URL)?
+        .split_whitespace()
+        .next()
+        .filter(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_string)
+        .ok_or_else(|| Error::Invalid("checksum SHA256 dari sumber unduhan tidak sah".into()))?;
 
     download_zip(ZIP_URL, &zip_path, &progress)?;
 
-    let mut verified = false;
-    if let Some(expected) = expected {
-        let actual = sha256_file(&zip_path)?;
-        if !actual.eq_ignore_ascii_case(&expected) {
-            let _ = std::fs::remove_file(&zip_path);
-            return Err(Error::Invalid(format!(
-                "berkas unduhan rusak: SHA256 tidak cocok (harapan {expected}, dapat {actual})"
-            )));
-        }
-        verified = true;
+    let actual = sha256_file(&zip_path)?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        let _ = std::fs::remove_file(&zip_path);
+        return Err(Error::Invalid(format!(
+            "berkas unduhan rusak: SHA256 tidak cocok (harapan {expected}, dapat {actual})"
+        )));
     }
 
     progress(DownloadProgress {
@@ -118,7 +117,7 @@ where
     Ok(InstallReport {
         dir: final_dir.display().to_string(),
         version,
-        verified_sha256: verified,
+        verified_sha256: true,
         size_bytes: size,
     })
 }

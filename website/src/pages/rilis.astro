@@ -21,6 +21,7 @@ function ukuranMB(bytes: number) {
 
 // Pisahkan nama berkas menjadi keterangan yang bisa dibaca.
 function jenisBerkas(nama: string) {
+  if (nama.endsWith(".AppImage")) return "AppImage Linux x86_64";
   if (nama.includes("Setup")) return "Pemasang";
   if (nama.includes("portable")) return "Portabel";
   return "Berkas";

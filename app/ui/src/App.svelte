@@ -6,6 +6,7 @@
 
   // ---------- keadaan ----------
   let view = $state("loading"); // loading | setup | main
+  let platform = $state("windows");
   let page = $state("loop"); // loop | merge
   let mergeBusy = $state(false)
   let machine = $state(null);
@@ -17,6 +18,7 @@
   let durationMin = $state(60);
   let loopS = $state(10);
   let xfadeS = $state(2);
+  let audioXfadeS = $state(2);
   let fadeOutS = $state(3);
   let policy = $state("replace");
   let encoder = $state("quality");
@@ -263,10 +265,12 @@
 
   async function loadAll() {
     try {
+      platform = await invoke("app_platform");
       config = await invoke("load_config");
       durationMin = config.duration_minutes ?? 60;
       loopS = config.video_loop_s ?? 10;
       xfadeS = config.video_xfade_s ?? 2;
+      audioXfadeS = config.audio_xfade_s ?? 2;
       policy = config.policy ?? "replace";
       encoder = config.encoder ?? "quality";
       bitrateVideo = config.bitrate_video ?? "4M";
@@ -348,7 +352,7 @@
   async function pickFfmpegFolder() {
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const dir = await open({ directory: true, multiple: false, title: "Pilih folder berisi ffmpeg.exe" });
+      const dir = await open({ directory: true, multiple: false, title: "Pilih folder berisi FFmpeg dan FFprobe" });
       if (!dir) return;
       config = await invoke("save_config", { config: { ...config, ffmpeg_dir: dir } });
       const report = await refreshMachine();
@@ -455,7 +459,7 @@
         video_loop_s: loopS,
         audio_fade_out_s: fadeOutS,
         video_xfade_s: xfadeS,
-        audio_xfade_s: 2.0,
+        audio_xfade_s: audioXfadeS,
         policy,
         encoder,
         bitrate_video: bitrateVideo,
@@ -480,6 +484,7 @@
           duration_minutes: durationMin,
           video_loop_s: loopS,
           video_xfade_s: xfadeS,
+          audio_xfade_s: audioXfadeS,
           policy,
           encoder,
           bitrate_video: bitrateVideo,
@@ -496,8 +501,8 @@
 
   async function cancelRender() {
     try {
-      await invoke("cancel_render");
-      pushLog("permintaan batal dikirim; langkah ffmpeg yang berjalan diselesaikan dulu");
+      await invoke("cancel_job");
+      pushLog("permintaan batal dikirim; FFmpeg dihentikan dan berkas parsial dibuang");
     } catch (err) {
       pushLog(String(err), "err");
     }
@@ -509,7 +514,7 @@
       setupNote = {
         kind: "err",
         text:
-          "Halaman ini dibuka di browser, jadi tidak bisa mengakses engine. Jalankan lofiloop-app.exe.",
+          "Halaman ini dibuka di browser, jadi tidak bisa mengakses engine. Jalankan aplikasi desktop LofiLoop.",
       };
       return;
     }
@@ -534,10 +539,10 @@
     <div class="wordmark">LofiLoop</div>
     {#if view === "main"}
       <nav class="tabs">
-        <button class="tab {page === "loop" ? "active" : ""}" onclick={() => (page = "loop")}>
+        <button data-testid="tab-loop" class="tab {page === "loop" ? "active" : ""}" onclick={() => (page = "loop")}>
           Loop video
         </button>
-        <button class="tab {page === "merge" ? "active" : ""}" onclick={() => (page = "merge")}>
+        <button data-testid="tab-merge" class="tab {page === "merge" ? "active" : ""}" onclick={() => (page = "merge")}>
           Gabung lagu
         </button>
       </nav>
@@ -583,7 +588,11 @@
           </span>
         </div>
         <div class="update-aksi">
-          <button class="btn primary" onclick={bukaPembaruan}>Buka unduhan</button>
+          {#if infoUpdate.pemasang}
+            <button class="btn primary" onclick={bukaPembaruan}>Buka unduhan</button>
+          {:else}
+            <span class="sub">Belum ada berkas unduhan yang cocok untuk platform ini.</span>
+          {/if}
           <button class="btn" onclick={() => (updateDitolak = true)}>Nanti</button>
         </div>
       </div>
@@ -603,7 +612,9 @@
         <div class="card">
           <h2>Penyiapan</h2>
           <div class="sub">
-            LofiLoop butuh FFmpeg untuk memproses video. Pemeriksaan di bawah berjalan otomatis.
+            {platform === "linux"
+              ? "FFmpeg dan FFprobe seharusnya sudah disertakan dalam AppImage. Pemeriksaan di bawah berjalan otomatis."
+              : "LofiLoop butuh FFmpeg untuk memproses video. Pemeriksaan di bawah berjalan otomatis."}
           </div>
 
           {#if setupSteps.length}
@@ -645,9 +656,11 @@
 
           <div class="btn-row" style="margin-top:18px">
             {#if machine && !machine.ffmpeg_found}
-              <button class="btn primary" onclick={runSetupDownload} disabled={setupBusy}>
-                {setupBusy ? "mengunduh…" : "Unduh FFmpeg otomatis (±110 MB)"}
-              </button>
+              {#if platform === "windows"}
+                <button class="btn primary" onclick={runSetupDownload} disabled={setupBusy}>
+                  {setupBusy ? "mengunduh…" : "Unduh FFmpeg otomatis (±110 MB)"}
+                </button>
+              {/if}
               <button class="btn" onclick={pickFfmpegFolder} disabled={setupBusy}>
                 Saya punya folder FFmpeg
               </button>
@@ -676,6 +689,7 @@
           <div class="sub">Seret berkas ke sini, atau klik untuk memilih.</div>
 
           <button
+            data-testid="video-picker"
             class="picker {files.video ? 'filled' : ''}"
             onclick={() => choose("video")}
             ondragover={(e) => e.preventDefault()}
@@ -705,6 +719,7 @@
           </button>
 
           <button
+            data-testid="audio-picker"
             class="picker {files.audio ? 'filled' : ''}"
             onclick={() => choose("audio")}
             ondragover={(e) => e.preventDefault()}
@@ -786,15 +801,31 @@
           <div class="field">
             <div class="head">
               <label for="xfade">Crossfade video</label>
-              <span class="readout">{xfadeS} dtk</span>
+              <span class="readout">{xfadeS === 0 ? "mati" : `${xfadeS} dtk`}</span>
             </div>
             <input
               id="xfade"
               type="range"
-              min="0.5"
+              min="0"
               max="4"
               step="0.5"
               bind:value={xfadeS}
+              disabled={busy}
+            />
+          </div>
+
+          <div class="field">
+            <div class="head">
+              <label for="audio-xfade">Crossfade audio antar-putaran</label>
+              <span class="readout">{audioXfadeS === 0 ? "mati" : `${audioXfadeS} dtk`}</span>
+            </div>
+            <input
+              id="audio-xfade"
+              type="range"
+              min="0"
+              max="10"
+              step="0.5"
+              bind:value={audioXfadeS}
               disabled={busy}
             />
           </div>
@@ -824,7 +855,9 @@
             <div class="head"><label for="encoder">Encode</label></div>
             <select id="encoder" bind:value={encoder} disabled={busy}>
               <option value="quality">libx264 — sambungan paling halus</option>
-              <option value="hardware">h264_qsv — lebih cepat, sambungan lebih kasar</option>
+              {#if platform !== "linux"}
+                <option value="hardware">h264_qsv — dipakai jika uji perangkat berhasil</option>
+              {/if}
             </select>
           </div>
 
@@ -890,10 +923,10 @@
         <div class="card wide">
           <h2>Jalankan</h2>
           <div class="btn-row">
-            <button class="btn primary" onclick={startRender} disabled={busy || !files.video}>
+            <button data-testid="render-start" class="btn primary" onclick={startRender} disabled={busy || !files.video}>
               {busy ? "sedang berjalan…" : "Mulai render"}
             </button>
-            <button class="btn danger" onclick={cancelRender} disabled={!busy}>Batalkan</button>
+            <button data-testid="render-cancel" class="btn danger" onclick={cancelRender} disabled={!busy}>Batalkan</button>
           </div>
 
           {#if busy || progress.text}

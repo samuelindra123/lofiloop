@@ -11,6 +11,7 @@
 //!    volume tidak melonjak turun di tengah transisi.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
@@ -123,18 +124,22 @@ pub fn plan(durations: &[f64], crossfade_s: f64) -> Result<(f64, f64)> {
     if durations.is_empty() {
         return Err(Error::Invalid("daftar lagu kosong".into()));
     }
-    if durations.iter().any(|d| *d <= 0.0) {
+    if durations.iter().any(|d| !d.is_finite() || *d <= 0.0) {
         return Err(Error::Invalid(
             "ada lagu dengan durasi tidak terbaca".into(),
         ));
     }
+    if !crossfade_s.is_finite() || crossfade_s < 0.0 {
+        return Err(Error::Invalid(
+            "crossfade audio harus berupa angka positif atau nol".into(),
+        ));
+    }
     let count = durations.len();
-    let xfade = crossfade_s.max(0.0);
 
     // Transisi hanya masuk akal kalau lebih pendek dari lagu terpendek, dan tidak boleh
     // memakan lebih dari seperempat tiap lagu supaya isi lagu tetap utuh.
     let shortest = durations.iter().copied().fold(f64::INFINITY, f64::min);
-    let xfade = xfade.min(shortest / 4.0).max(0.0);
+    let xfade = crossfade_s.min(shortest / 4.0);
 
     let total: f64 = durations.iter().sum();
     let overlap = if count > 1 {
@@ -150,13 +155,31 @@ pub fn merge(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeReport>
     // Alur penggabungan dijalankan di fungsi dalam, lalu hasilnya diperiksa di sini. Dengan
     // cara ini ada satu tempat yang tahu apakah pekerjaan berhasil, sehingga folder kerja
     // kosong bisa dirapikan tanpa menyentuh alur penggabungan itu sendiri.
-    let hasil = merge_dalam(ctx, ff, opts);
-    if hasil.is_err() {
-        // Gagal sebelum sempat menulis apa pun berarti folder kerjanya kosong dan tidak
-        // memberi petunjuk apa pun; kalau ada isinya, sengaja dibiarkan untuk diperiksa.
-        crate::run::bersihkan_kerja_kalau_kosong(ctx);
+    let staged = crate::run::staged_output_path(Path::new(&opts.output));
+    let mut staged_opts = opts.clone();
+    staged_opts.output = staged.to_string_lossy().into_owned();
+    let hasil = merge_dalam(ctx, ff, &staged_opts);
+    match hasil {
+        Ok(mut report) => {
+            if let Err(error) = crate::run::publish_output(&staged, Path::new(&opts.output)) {
+                let _ = std::fs::remove_file(&staged);
+                return Err(Error::Io(error));
+            }
+            report.output = opts.output.clone();
+            Ok(report)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            if ctx.is_cancelled() {
+                crate::run::bersihkan_kerja(ctx);
+                return Err(error);
+            }
+            // Gagal sebelum sempat menulis apa pun berarti folder kerjanya kosong dan tidak
+            // memberi petunjuk apa pun; kalau ada isinya, sengaja dibiarkan untuk diperiksa.
+            crate::run::bersihkan_kerja_kalau_kosong(ctx);
+            Err(error)
+        }
     }
-    hasil
 }
 
 fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeReport> {
@@ -176,30 +199,17 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
         opts.durations.len() == opts.tracks.len() && opts.durations.iter().all(|d| *d > 0.0);
 
     let mut tracks: Vec<TrackInfo> = Vec::new();
-    let mut first_info: Option<crate::probe::MediaInfo> = None;
-
     for (index, path) in opts.tracks.iter().enumerate() {
-        let info = if let Some(info) = first_info.clone() {
-            info
-        } else {
-            let probed = crate::probe::probe(ff, path)?;
-            if !probed.has_audio {
-                return Err(Error::Invalid(format!("{path} tidak punya stream audio")));
-            }
-            first_info = Some(probed.clone());
-            probed
-        };
+        // Probe each source because the merge format must reflect the highest input sample
+        // rate and channel count, not only the first track in the list.
+        let info = crate::probe::probe(ff, path)?;
         if !info.has_audio {
             return Err(Error::Invalid(format!("{path} tidak punya stream audio")));
         }
         let duration_s = if have_durations {
             opts.durations[index]
         } else {
-            let probed = crate::probe::probe(ff, path)?;
-            if !probed.has_audio {
-                return Err(Error::Invalid(format!("{path} tidak punya stream audio")));
-            }
-            probed.duration_s
+            info.duration_s
         };
         tracks.push(TrackInfo {
             path: path.clone(),
@@ -217,7 +227,7 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
     let (planned_s, overlap_s) = plan(&durations, opts.crossfade_s)?;
     let xfade = if tracks.len() > 1 {
         let shortest = durations.iter().copied().fold(f64::INFINITY, f64::min);
-        opts.crossfade_s.min(shortest / 4.0).max(0.0)
+        opts.crossfade_s.min(shortest / 4.0)
     } else {
         0.0
     };
@@ -237,7 +247,13 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
         let out = ctx.work_file(&format!("track_{:02}.wav", i + 1));
         let mut filters: Vec<String> = Vec::new();
         if opts.normalize {
-            let gain = compute_gain(ff, &track.path, opts.target_lufs, -1.0)?;
+            let gain = compute_gain_cancellable(
+                ff,
+                &track.path,
+                opts.target_lufs,
+                -1.0,
+                Some(ctx.cancellation()),
+            )?;
             if gain.abs() > 0.1 {
                 filters.push(format!("volume={gain:.2}dB"));
             }
@@ -275,13 +291,12 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
             );
         };
 
-        ff.run_with_progress(
+        ff.run_with_progress_cancellable(
             &args,
             &format!("siapkan lagu {}", i + 1),
-            track.duration_s,
-            base,
-            span,
+            crate::ffmpeg::ProgressRange::new(track.duration_s, base, span),
             &reporter,
+            Some(ctx.cancellation()),
         )?;
         normalized_paths.push(out);
     }
@@ -354,7 +369,18 @@ fn merge_dalam(ctx: &Ctx, ff: &Ffmpeg, opts: &MergeOptions) -> Result<MergeRepor
 /// Peak selalu dijaga: kalau penggeseran akan membuat puncak melewati `-1 dB`, gain
 /// dikurangi supaya tidak ada distorsi.
 pub fn compute_gain(ff: &Ffmpeg, path: &str, target_db: f64, ceiling_db: f64) -> Result<f64> {
-    let report = ff.run(
+    compute_gain_cancellable(ff, path, target_db, ceiling_db, None)
+}
+
+/// Measure audio loudness while allowing the active FFmpeg process to be cancelled.
+pub fn compute_gain_cancellable(
+    ff: &Ffmpeg,
+    path: &str,
+    target_db: f64,
+    ceiling_db: f64,
+    cancel: Option<&AtomicBool>,
+) -> Result<f64> {
+    let report = ff.run_cancellable(
         &[
             "-hide_banner".into(),
             "-nostats".into(),
@@ -367,6 +393,7 @@ pub fn compute_gain(ff: &Ffmpeg, path: &str, target_db: f64, ceiling_db: f64) ->
             "-".into(),
         ],
         "ukur volume",
+        cancel,
     )?;
 
     let mean = parse_db(&report, "mean_volume");
@@ -426,7 +453,13 @@ fn run_staged(
                 0.75 + 0.22 * fraction,
             );
         };
-        return ff.run_with_progress(&args, "gabung lagu", total, 0.75, 0.22, &reporter);
+        return ff.run_with_progress_cancellable(
+            &args,
+            "gabung lagu",
+            crate::ffmpeg::ProgressRange::new(total, 0.75, 0.22),
+            &reporter,
+            Some(ctx.cancellation()),
+        );
     }
 
     let groups: Vec<Vec<PathBuf>> = inputs.chunks(PER_GROUP).map(|c| c.to_vec()).collect();
@@ -460,7 +493,13 @@ fn run_staged(
             );
         };
         let run_label = format!("kelompok {} dari {group_count}", index + 1);
-        ff.run_with_progress(&args, &run_label, seconds, base, span, &reporter)?;
+        ff.run_with_progress_cancellable(
+            &args,
+            &run_label,
+            crate::ffmpeg::ProgressRange::new(seconds, base, span),
+            &reporter,
+            Some(ctx.cancellation()),
+        )?;
 
         pieces.push(dest);
         piece_seconds.push(seconds);
@@ -477,7 +516,13 @@ fn run_staged(
             0.90 + 0.07 * fraction,
         );
     };
-    ff.run_with_progress(&args, "satukan bagian", total, 0.90, 0.07, &reporter)?;
+    ff.run_with_progress_cancellable(
+        &args,
+        "satukan bagian",
+        crate::ffmpeg::ProgressRange::new(total, 0.90, 0.07),
+        &reporter,
+        Some(ctx.cancellation()),
+    )?;
 
     for path in &pieces {
         let _ = std::fs::remove_file(path);

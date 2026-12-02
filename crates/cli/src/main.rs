@@ -35,7 +35,7 @@ Audio:
 Durasi dan loop:
   --duration <durasi>     durasi hasil: 30m, 1h, 3h, 45s, atau detik polos (default 1h)
   --loop <dtk>            panjang unit loop video (default 10)
-  --video-xfade <dtk>     crossfade video (default 1)
+  --video-xfade <dtk>     crossfade video (default 1, 0 = mati)
 
 Kualitas:
   --encoder <mode>        quality (default, libx264, sambungan paling halus)
@@ -278,8 +278,8 @@ fn run() -> std::result::Result<(), String> {
             ));
         }
     }
-    if opts.video_xfade_s <= 0.0 || opts.audio_xfade_s <= 0.0 {
-        return Err("crossfade harus lebih dari 0 detik".into());
+    if opts.video_xfade_s < 0.0 || opts.audio_xfade_s < 0.0 {
+        return Err("crossfade tidak boleh negatif".into());
     }
 
     let work = work_dir.unwrap_or_else(|| format!("{}.work", opts.output));
@@ -339,15 +339,20 @@ fn mut_pair(_opts: &mut RenderOptions) -> DurationArg {
 }
 
 fn parse_num(text: &str, flag: &str) -> std::result::Result<f64, String> {
-    text.parse::<f64>()
-        .map_err(|_| format!("nilai {flag} harus angka, dapat '{text}'"))
+    let value = text
+        .parse::<f64>()
+        .map_err(|_| format!("nilai {flag} harus angka, dapat '{text}'"))?;
+    if !value.is_finite() {
+        return Err(format!("nilai {flag} harus berupa angka terbatas"));
+    }
+    Ok(value)
 }
 
 /// Terima 30m, 1h, 3h, 45s, 1h30m, atau detik polos.
 fn parse_duration(text: &str) -> std::result::Result<f64, String> {
     let text = text.trim();
     if let Ok(plain) = text.parse::<f64>() {
-        if plain <= 0.0 {
+        if !plain.is_finite() || plain <= 0.0 {
             return Err(format!("durasi '{text}' harus lebih dari 0"));
         }
         return Ok(plain);
@@ -378,6 +383,11 @@ fn parse_duration(text: &str) -> std::result::Result<f64, String> {
     if total <= 0.0 {
         return Err(format!("durasi '{text}' harus lebih dari 0"));
     }
+    if !total.is_finite() || total <= 0.0 {
+        return Err(format!(
+            "durasi '{text}' harus berupa angka terbatas di atas 0"
+        ));
+    }
     Ok(total)
 }
 
@@ -385,6 +395,13 @@ fn check_deps() -> std::result::Result<(), String> {
     let ff = Ffmpeg::discover().map_err(|e| e.to_string())?;
     println!("ffmpeg : {}", ff.ffmpeg.display());
     println!("ffprobe: {}", ff.ffprobe.display());
+    ff.run(
+        &["-hide_banner".into(), "-version".into()],
+        "ffmpeg version",
+    )
+    .map_err(|e| e.to_string())?;
+    ff.probe_text(&["-hide_banner".into(), "-version".into()])
+        .map_err(|e| format!("ffprobe tidak bisa dijalankan: {e}"))?;
     let encoders = [("libx264", true), ("aac", true), ("h264_qsv", false)];
     for (name, required) in encoders {
         let ok = ff.has_encoder(name);
@@ -397,8 +414,8 @@ fn check_deps() -> std::result::Result<(), String> {
         };
         println!("encoder {name:<10}: {tag}");
     }
-    if !ff.has_encoder("libx264") && !ff.has_encoder("h264_qsv") {
-        return Err("tidak ada encoder H.264 yang tersedia".into());
+    if !ff.has_encoder("libx264") {
+        return Err("encoder software libx264 tidak tersedia".into());
     }
     if !ff.has_encoder("aac") {
         return Err("encoder aac tidak tersedia".into());

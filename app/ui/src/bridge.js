@@ -13,7 +13,7 @@ export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 export async function invoke(cmd, args = {}) {
   if (!inTauri) {
     throw new Error(
-      "Aplikasi ini harus dijalankan sebagai aplikasi desktop (lofiloop-app.exe), bukan di browser.",
+      "Aplikasi ini harus dijalankan sebagai aplikasi desktop LofiLoop, bukan di browser.",
     );
   }
   return tauriInvoke(cmd, args);

@@ -10,6 +10,7 @@ Pakai:
       --unit-audio 10.008 --audio-xfade 2 [--video-sec 90] [--audio-sec 140]
 """
 import argparse
+import os
 import subprocess
 import sys
 
@@ -18,10 +19,12 @@ import numpy as np
 VIDEO_LIMIT = 1.5
 AUDIO_JUMP_LIMIT = 1.2
 AUDIO_DIP_LIMIT_DB = -3.0
+FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
+FFPROBE = os.environ.get("FFPROBE_BIN", "ffprobe")
 
 
 def probe_value(path, entries, stream=None):
-    args = ["ffprobe", "-v", "error"]
+    args = [FFPROBE, "-v", "error"]
     if stream:
         args += ["-select_streams", stream]
     args += ["-show_entries", entries, "-of", "default=nw=1:nk=1", path]
@@ -31,7 +34,7 @@ def probe_value(path, entries, stream=None):
 
 def check_video(path, unit_frames, fps, seconds):
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", path, "-t", str(seconds),
+        [FFMPEG, "-v", "error", "-i", path, "-t", str(seconds),
          "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"],
         capture_output=True, check=True).stdout
     frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.int16)
@@ -53,7 +56,7 @@ def check_video(path, unit_frames, fps, seconds):
 
 def check_audio(path, unit_s, xfade_s, seconds, sample_rate):
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-t", str(seconds), "-i", path, "-ac", "2",
+        [FFMPEG, "-v", "error", "-t", str(seconds), "-i", path, "-ac", "2",
          "-ar", str(sample_rate), "-f", "f32le", "-"],
         capture_output=True, check=True).stdout
     x = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)

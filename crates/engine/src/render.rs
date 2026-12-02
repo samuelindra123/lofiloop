@@ -35,7 +35,7 @@ pub enum EncoderChoice {
     /// libx264. Sambungan paling halus, dipakai default.
     #[default]
     Quality,
-    /// h264_qsv. Lebih cepat, tapi sambungan loop lebih kasar (terukur 1,73 vs 1,38).
+    /// h264_qsv jika ada dan berhasil diinisialisasi; selain itu kembali ke libx264.
     Hardware,
     /// Pilih otomatis.
     Auto,
@@ -116,19 +116,57 @@ pub struct RenderReport {
 
 /// Jalankan seluruh pipeline.
 ///
-/// `ffmpeg_dir` menunjuk folder berisi ffmpeg.exe; kalau `None`, lokasi dicari otomatis
+/// `ffmpeg_dir` menunjuk folder berisi ffmpeg/ffprobe; kalau `None`, lokasi dicari otomatis
 /// lewat konfigurasi, variabel lingkungan, folder aplikasi, lalu PATH.
 pub fn render(ctx: &Ctx, opts: &RenderOptions, ffmpeg_dir: Option<&str>) -> Result<RenderReport> {
+    if !opts.duration_s.is_finite() || opts.duration_s <= 0.0 {
+        return Err(Error::Invalid(
+            "durasi hasil harus lebih dari 0 detik".into(),
+        ));
+    }
+    if !opts.video_loop_s.is_finite() || opts.video_loop_s <= 0.0 {
+        return Err(Error::Invalid(
+            "panjang loop video harus lebih dari 0 detik".into(),
+        ));
+    }
+    if !opts.video_xfade_s.is_finite() || opts.video_xfade_s < 0.0 {
+        return Err(Error::Invalid(
+            "crossfade video harus berupa angka positif atau nol".into(),
+        ));
+    }
+    if !opts.audio_xfade_s.is_finite() || opts.audio_xfade_s < 0.0 {
+        return Err(Error::Invalid(
+            "crossfade audio harus berupa angka positif atau nol".into(),
+        ));
+    }
     // Seluruh pekerjaan dijalankan di fungsi dalam, lalu hasilnya diperiksa di sini. Dengan
     // cara ini ada satu tempat yang tahu apakah pekerjaan berhasil, sehingga folder kerja
     // kosong bisa dirapikan tanpa menyentuh alur render itu sendiri.
-    let hasil = render_dalam(ctx, opts, ffmpeg_dir);
-    if hasil.is_err() {
-        // Gagal sebelum sempat menulis apa pun berarti folder kerjanya kosong dan tidak
-        // memberi petunjuk apa pun; kalau ada isinya, sengaja dibiarkan untuk diperiksa.
-        crate::run::bersihkan_kerja_kalau_kosong(ctx);
+    let staged = crate::run::staged_output_path(Path::new(&opts.output));
+    let mut staged_opts = opts.clone();
+    staged_opts.output = staged.to_string_lossy().into_owned();
+    let hasil = render_dalam(ctx, &staged_opts, ffmpeg_dir);
+    match hasil {
+        Ok(mut report) => {
+            if let Err(error) = crate::run::publish_output(&staged, Path::new(&opts.output)) {
+                let _ = std::fs::remove_file(&staged);
+                return Err(Error::Io(error));
+            }
+            report.output = opts.output.clone();
+            Ok(report)
+        }
+        Err(error) => {
+            let _ = std::fs::remove_file(&staged);
+            if ctx.is_cancelled() {
+                crate::run::bersihkan_kerja(ctx);
+                return Err(error);
+            }
+            // Gagal sebelum sempat menulis apa pun berarti folder kerjanya kosong dan tidak
+            // memberi petunjuk apa pun; kalau ada isinya, sengaja dibiarkan untuk diperiksa.
+            crate::run::bersihkan_kerja_kalau_kosong(ctx);
+            Err(error)
+        }
     }
-    hasil
 }
 
 fn render_dalam(ctx: &Ctx, opts: &RenderOptions, ffmpeg_dir: Option<&str>) -> Result<RenderReport> {
@@ -139,15 +177,19 @@ fn render_dalam(ctx: &Ctx, opts: &RenderOptions, ffmpeg_dir: Option<&str>) -> Re
     };
     let encoder = match opts.encoder {
         EncoderChoice::Quality => VideoEncoder::X264,
-        EncoderChoice::Hardware => VideoEncoder::Qsv,
+        EncoderChoice::Hardware if ff.can_encode_h264_qsv() => VideoEncoder::Qsv,
+        EncoderChoice::Hardware => {
+            ctx.step("h264_qsv tidak tersedia atau gagal diinisialisasi; memakai libx264");
+            VideoEncoder::X264
+        }
         EncoderChoice::Auto => {
             // Default: libx264. Lihat catatan di Ffmpeg::available_video_encoder.
             VideoEncoder::X264
         }
     };
-    if encoder == VideoEncoder::Qsv && !ff.has_encoder("h264_qsv") {
+    if encoder == VideoEncoder::X264 && !ff.has_encoder("libx264") {
         return Err(Error::Invalid(
-            "encoder hardware h264_qsv tidak tersedia di build ffmpeg ini".into(),
+            "encoder software libx264 tidak tersedia di FFmpeg".into(),
         ));
     }
     ctx.step(&format!(
@@ -397,7 +439,8 @@ fn loop_video(ctx: &Ctx, ff: &Ffmpeg, unit: &VideoUnit, duration_s: f64, out: &P
         "mengulang video: {repeats} kali x {:.3} dtk, stream copy (biaya didominasi tulis disk)",
         unit.duration_s
     ));
-    ff.run(&args, "loop video").map(|_| ())
+    ff.run_cancellable(&args, "loop video", Some(ctx.cancellation()))
+        .map(|_| ())
 }
 
 /// Gabungkan video hasil loop dengan audio sesuai kebijakan.
@@ -438,10 +481,14 @@ fn mux(
         (Some(user_audio), AudioPolicy::Duck) => {
             ctx.step("mencampur suara video dengan audio user, audio user diturunkan saat video bersuara");
             args.extend([
+                "-stream_loop".into(),
+                "-1".into(),
+                "-i".into(),
+                video_info.path.clone(),
                 "-i".into(),
                 user_audio.clone(),
                 "-filter_complex".into(),
-                "[0:a]volume=0.9[v];[1:a]volume=0.8,sidechaincompress=threshold=0.05:ratio=8:attack=20:release=400[u];[v][u]amix=inputs=2:duration=shortest[a]".into(),
+                "[1:a:0]volume=0.9,asplit=2[video_mix][video_sidechain];[2:a:0]volume=0.8[background];[background][video_sidechain]sidechaincompress=threshold=0.05:ratio=8:attack=20:release=400[ducked];[video_mix][ducked]amix=inputs=2:duration=shortest[a]".into(),
                 "-map".into(),
                 "0:v".into(),
                 "-map".into(),
@@ -458,15 +505,24 @@ fn mux(
             // Keep, atau tidak ada audio pengguna, atau video memang bisu.
             if video_info.has_audio {
                 ctx.step("mempertahankan suara asli video");
+                // Unit video sengaja dibuat tanpa audio agar tetap bisa diulang dengan
+                // stream copy. Ambil audio dari video sumber sebagai input terpisah dan
+                // ulangi hanya stream audio sampai durasi target.
                 args.extend([
+                    "-stream_loop".into(),
+                    "-1".into(),
+                    "-i".into(),
+                    video_info.path.clone(),
                     "-map".into(),
                     "0:v".into(),
                     "-map".into(),
-                    "0:a?".into(),
+                    "1:a:0".into(),
                     "-c:v".into(),
                     "copy".into(),
                     "-c:a".into(),
-                    "copy".into(),
+                    "aac".into(),
+                    "-b:a".into(),
+                    "192k".into(),
                 ]);
             } else {
                 ctx.step("hasil tanpa audio (video bisu dan tidak ada audio user)");
@@ -488,7 +544,8 @@ fn mux(
         "+faststart".into(),
         output.into(),
     ]);
-    ff.run(&args, "mux").map(|_| ())
+    ff.run_cancellable(&args, "mux", Some(ctx.cancellation()))
+        .map(|_| ())
 }
 
 /// Berapa kali unit harus diulang untuk mencapai (atau melewati) durasi target.

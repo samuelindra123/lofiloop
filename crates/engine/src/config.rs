@@ -1,9 +1,12 @@
-//! Konfigurasi aplikasi yang tersimpan di disk, plus penyelesaian lokasi ffmpeg.
+//! Konfigurasi aplikasi yang tersimpan di disk, plus penyelesaian lokasi FFmpeg.
 //!
 //! Urutan mencari ffmpeg: konfigurasi pengguna (termasuk hasil unduhan otomatis) ->
 //! variabel LOFILOOP_FFMPEG_DIR -> folder `assets/ffmpeg` sebelah exe -> PATH sistem.
 
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +15,7 @@ use crate::error::{Error, Result};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Folder berisi ffmpeg.exe dan ffprobe.exe. Kosong = cari otomatis.
+    /// Folder berisi `ffmpeg`/`ffprobe` (atau `.exe` di Windows). Kosong = cari otomatis.
     pub ffmpeg_dir: Option<String>,
     pub duration_minutes: u32,
     pub video_loop_s: f64,
@@ -46,11 +49,9 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Lokasi berkas konfigurasi: %APPDATA%\LofiLoop\config.json
+    /// Lokasi konfigurasi mengikuti APPDATA di Windows dan XDG di Linux.
     pub fn path() -> Result<PathBuf> {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        let base = config_base()
             .ok_or_else(|| Error::Invalid("folder konfigurasi tidak ditemukan".into()))?;
         Ok(base.join("LofiLoop").join("config.json"))
     }
@@ -76,13 +77,59 @@ impl Config {
     }
 }
 
-/// Folder data aplikasi untuk ffmpeg hasil unduhan otomatis.
+/// Folder data aplikasi untuk FFmpeg hasil unduhan otomatis.
 pub fn auto_ffmpeg_dir() -> Result<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-        .ok_or_else(|| Error::Invalid("folder data lokal tidak ditemukan".into()))?;
+    let base =
+        data_base().ok_or_else(|| Error::Invalid("folder data lokal tidak ditemukan".into()))?;
     Ok(base.join("LofiLoop").join("ffmpeg"))
+}
+
+#[cfg(windows)]
+fn config_base() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+}
+
+#[cfg(target_os = "macos")]
+fn config_base() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|p| p.join("Library/Application Support"))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn config_base() -> Option<PathBuf> {
+    xdg_base("XDG_CONFIG_HOME", ".config")
+}
+
+#[cfg(windows)]
+fn data_base() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+}
+
+#[cfg(target_os = "macos")]
+fn data_base() -> Option<PathBuf> {
+    config_base()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn data_base() -> Option<PathBuf> {
+    xdg_base("XDG_DATA_HOME", ".local/share")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn xdg_base(variable: &str, fallback: &str) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(variable).map(PathBuf::from) {
+        if path.is_absolute() {
+            return Some(path);
+        }
+    }
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join(fallback))
 }
 
 /// Cari folder ffmpeg yang siap dipakai, berdasarkan urutan prioritas.
@@ -93,6 +140,9 @@ pub fn resolve_ffmpeg_dir(config_dir: Option<&str>) -> Option<PathBuf> {
         candidates.push(PathBuf::from(dir));
     }
     if let Some(dir) = std::env::var_os("LOFILOOP_FFMPEG_DIR") {
+        candidates.push(PathBuf::from(dir));
+    }
+    if let Some(dir) = std::env::var_os("LOFILOOP_BUNDLED_FFMPEG_DIR") {
         candidates.push(PathBuf::from(dir));
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -133,7 +183,21 @@ pub fn has_ffmpeg(dir: &Path) -> bool {
     } else {
         "ffprobe"
     });
-    ffmpeg.is_file() && ffprobe.is_file()
+    is_executable_file(&ffmpeg) && is_executable_file(&ffprobe)
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        path.is_file()
+            && std::fs::metadata(path)
+                .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 #[cfg(test)]

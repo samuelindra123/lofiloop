@@ -85,15 +85,27 @@ impl AudioPlan {
 
 /// Hitung rencana audio dari panjang lagu dan durasi target.
 pub fn plan(source_s: f64, target_s: f64, crossfade_s: f64, fade_out_s: f64) -> Result<AudioPlan> {
-    if source_s <= 0.0 || target_s <= 0.0 {
+    if !source_s.is_finite() || !target_s.is_finite() || source_s <= 0.0 || target_s <= 0.0 {
         return Err(Error::Invalid(
             "durasi audio dan target harus lebih dari 0".into(),
         ));
     }
 
-    // Crossfade tidak boleh memakan lebih dari seperempat lagu, dan selalu ada isi di tengah.
+    if !crossfade_s.is_finite() || crossfade_s < 0.0 {
+        return Err(Error::Invalid("crossfade audio tidak boleh negatif".into()));
+    }
+    if !fade_out_s.is_finite() {
+        return Err(Error::Invalid(
+            "fade-out audio harus berupa angka yang sah".into(),
+        ));
+    }
+    // Crossfade tidak boleh memakan lebih dari seperempat lagu. Nol mematikan transisi.
     let max_xfade = (source_s / 4.0).max(MIN_XFADE_S);
-    let xfade = crossfade_s.clamp(MIN_XFADE_S.min(source_s / 4.0), max_xfade);
+    let xfade = if crossfade_s == 0.0 {
+        0.0
+    } else {
+        crossfade_s.clamp(MIN_XFADE_S.min(source_s / 4.0), max_xfade)
+    };
     let fade_out = fade_out_s.clamp(0.5, (target_s / 2.0).max(0.5));
 
     let unit_s = (source_s - xfade).max(source_s / 2.0);
@@ -140,12 +152,10 @@ pub fn build_unit(
     sample_rate: u32,
     channels: u32,
 ) -> Result<AudioUnit> {
-    if xfade_s <= 0.0 {
-        return Err(Error::Invalid(
-            "crossfade audio harus lebih dari 0 detik".into(),
-        ));
+    if xfade_s < 0.0 {
+        return Err(Error::Invalid("crossfade audio tidak boleh negatif".into()));
     }
-    if xfade_s * 2.0 >= source_s {
+    if xfade_s > 0.0 && xfade_s * 2.0 >= source_s {
         return Err(Error::Invalid(format!(
             "crossfade {xfade_s} dtk terlalu panjang untuk audio {source_s:.1} dtk"
         )));
@@ -162,24 +172,31 @@ pub fn build_unit(
     let out_path = out_dir.join("unit_audio.wav");
     let out = out_path.display().to_string();
 
-    let filter = format!(
-        "[0:a]asplit=3[m][t][h];\
-         [m]atrim=start={mid_start}:end={tail_start},asetpts=PTS-STARTPTS[mid];\
-         [t]atrim=start={tail_start}:end={source_s},asetpts=PTS-STARTPTS[tail];\
-         [h]atrim=start=0:end={xfade_s},asetpts=PTS-STARTPTS[head];\
-         [tail][head]acrossfade=d={xfade_s}:c1=qsin:c2=qsin[seam];\
-         [mid][seam]concat=n=2:v=0:a=1[a]"
-    );
-
-    let args: Vec<String> = vec![
+    let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-y".into(),
         "-i".into(),
         source_path.into(),
-        "-filter_complex".into(),
-        filter,
-        "-map".into(),
-        "[a]".into(),
+    ];
+    if xfade_s > 0.0 {
+        let filter = format!(
+            "[0:a]asplit=3[m][t][h];\
+             [m]atrim=start={mid_start}:end={tail_start},asetpts=PTS-STARTPTS[mid];\
+             [t]atrim=start={tail_start}:end={source_s},asetpts=PTS-STARTPTS[tail];\
+             [h]atrim=start=0:end={xfade_s},asetpts=PTS-STARTPTS[head];\
+             [tail][head]acrossfade=d={xfade_s}:c1=qsin:c2=qsin[seam];\
+             [mid][seam]concat=n=2:v=0:a=1[a]"
+        );
+        args.extend([
+            "-filter_complex".into(),
+            filter,
+            "-map".into(),
+            "[a]".into(),
+        ]);
+    } else {
+        args.extend(["-map".into(), "0:a:0".into()]);
+    }
+    args.extend([
         "-ar".into(),
         sample_rate.to_string(),
         "-ac".into(),
@@ -189,12 +206,12 @@ pub fn build_unit(
         "-t".into(),
         format!("{unit_s}"),
         out.clone(),
-    ];
+    ]);
 
     ctx.step(&format!(
         "audio: memakai seluruh lagu ({source_s:.1} dtk), satu putaran {unit_s:.2} dtk, crossfade sambungan {xfade_s:.1} dtk"
     ));
-    ff.run(&args, "unit audio")?;
+    ff.run_cancellable(&args, "unit audio", Some(ctx.cancellation()))?;
 
     Ok(AudioUnit {
         path: out,
@@ -220,7 +237,13 @@ pub fn normalize_unit(
 
     // Ukur sekali, lalu geser dengan filter volume. Sama seperti di jalur gabung lagu,
     // ini jauh lebih cepat daripada loudnorm yang memproses ulang seluruh audio.
-    let gain = crate::merge::compute_gain(ff, &unit.path, target_lufs, true_peak_db)?;
+    let gain = crate::merge::compute_gain_cancellable(
+        ff,
+        &unit.path,
+        target_lufs,
+        true_peak_db,
+        Some(ctx.cancellation()),
+    )?;
     let filter = if gain.abs() > 0.05 {
         format!("volume={gain:.2}dB")
     } else {
@@ -248,7 +271,7 @@ pub fn normalize_unit(
     ctx.step(&format!(
         "menyamakan volume audio ke sekitar {target_lufs} LUFS (geser {gain:+.1} dB)"
     ));
-    ff.run(&args, "normalisasi audio")?;
+    ff.run_cancellable(&args, "normalisasi audio", Some(ctx.cancellation()))?;
     Ok(AudioUnit {
         path: out,
         ..unit.clone()
@@ -287,7 +310,7 @@ pub fn encode_unit(
         tripled.display().to_string(),
     ];
     ctx.step("encode satu putaran audio ke AAC (sekali saja, hasilnya dipakai berulang)");
-    ff.run(&args, "encode unit audio")?;
+    ff.run_cancellable(&args, "encode unit audio", Some(ctx.cancellation()))?;
 
     let dur = format!("{}", unit.duration_s);
     let cut: Vec<String> = vec![
@@ -304,7 +327,7 @@ pub fn encode_unit(
         clean.display().to_string(),
     ];
     ctx.step("memotong salinan tengah untuk membuang priming dan padding encoder");
-    ff.run(&cut, "potong unit audio")?;
+    ff.run_cancellable(&cut, "potong unit audio", Some(ctx.cancellation()))?;
 
     let _ = std::fs::remove_file(&tripled);
     Ok(clean.display().to_string())
@@ -355,7 +378,7 @@ pub fn assemble(
         "audio: badan {:.0} dtk dari {body_repeats} putaran (stream copy, tanpa encode ulang)",
         body_s
     ));
-    ff.run(&body_args, "badan audio")?;
+    ff.run_cancellable(&body_args, "badan audio", Some(ctx.cancellation()))?;
 
     // Ekor: ambil audio dari posisi `tail_offset` di unit PCM, beri fade-out, encode.
     //
@@ -390,7 +413,7 @@ pub fn assemble(
     ctx.step(&format!(
         "audio: fade-out lembut {fade_out_s:.1} dtk di akhir (satu-satunya bagian yang di-encode ulang)"
     ));
-    ff.run(&tail_args, "ekor audio")?;
+    ff.run_cancellable(&tail_args, "ekor audio", Some(ctx.cancellation()))?;
 
     // Gabungkan badan + ekor lewat concat demuxer, tanpa encode ulang. Path di daftar concat
     // dibaca relatif terhadap folder daftar itu sendiri, jadi cukup nama berkas: semuanya
@@ -421,7 +444,11 @@ pub fn assemble(
         "copy".into(),
         final_path.display().to_string(),
     ];
-    ff.run(&concat_args, "gabung badan dan ekor audio")?;
+    ff.run_cancellable(
+        &concat_args,
+        "gabung badan dan ekor audio",
+        Some(ctx.cancellation()),
+    )?;
 
     for f in [&body_path, &tail_path, &list_path] {
         let _ = std::fs::remove_file(f);
@@ -464,6 +491,13 @@ mod tests {
         // Audio 6 dtk: crossfade 2 dtk melebihi seperempat lagu, harus dipotong jadi 1,5 dtk.
         let p = plan(6.0, 60.0, 2.0, 3.0).unwrap();
         assert!(p.crossfade_s <= 1.5 + 1e-9);
+    }
+
+    #[test]
+    fn zero_crossfade_keeps_the_full_audio_unit() {
+        let plan = plan(6.0, 18.0, 0.0, 1.0).unwrap();
+        assert_eq!(plan.crossfade_s, 0.0);
+        assert!((plan.unit_s - 6.0).abs() < 1e-9);
     }
 
     #[test]

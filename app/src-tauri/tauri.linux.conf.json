@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["appimage"],
+    "category": "Video",
+    "shortDescription": "Create seamless video loops and merge audio",
+    "longDescription": "LofiLoop creates seamless video loops and merges audio using bundled FFmpeg tools.",
+    "icon": ["icons/128x128.png", "icons/icon.png"],
+    "resources": {
+      "resources/ffmpeg/ffmpeg": "ffmpeg/ffmpeg",
+      "resources/ffmpeg/ffprobe": "ffmpeg/ffprobe",
+      "resources/ffmpeg/libx264.so.163": "ffmpeg/libx264.so.163",
+      "resources/licenses/THIRD-PARTY-NOTICES.txt": "licenses/THIRD-PARTY-NOTICES.txt",
+      "resources/licenses/FFmpeg-COPYING.GPLv2": "licenses/FFmpeg-COPYING.GPLv2",
+      "resources/licenses/x264-COPYING": "licenses/x264-COPYING",
+      "resources/licenses/FFmpeg-signing-key.asc": "licenses/FFmpeg-signing-key.asc"
+    }
+  }
+}

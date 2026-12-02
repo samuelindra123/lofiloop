@@ -6,7 +6,8 @@
 
 [![Rilis](https://img.shields.io/github/v/release/samuelindra123/lofiloop?style=flat-square&color=5B8DEF)](https://github.com/samuelindra123/lofiloop/releases)
 [![Lisensi](https://img.shields.io/badge/lisensi-MIT-5B8DEF?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-5B8DEF?style=flat-square)](#persyaratan)
+[![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-5B8DEF?style=flat-square)](#persyaratan)
+[![Linux](https://img.shields.io/badge/platform-Linux%20x86__64-5B8DEF?style=flat-square)](#linux-appimage)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-5B8DEF?style=flat-square)](https://www.rust-lang.org/)
 
 </div>
@@ -90,6 +91,38 @@ tetap dilakukan pengguna, sehingga aplikasi tidak pernah menimpa dirinya sendiri
 aplikasi beserta FFmpeg sekaligus — tidak ada dependensi yang perlu kamu pasang sendiri. Tidak
 memerlukan hak administrator.
 
+### Linux AppImage
+
+Rilis Linux mendukung x86_64 pada sistem dengan glibc 2.35 atau lebih baru, GTK 3,
+WebKitGTK 4.1, dan dependensi desktop yang disediakan distribusi. Build rilis dibuat di
+Ubuntu 22.04. Ubuntu 22.04/24.04 dan Debian 13 menjadi lingkungan kualifikasi CI; sistem lain
+belum dianggap teruji.
+
+Unduh `LofiLoop-0.3.0-linux-x86_64.AppImage` dari
+[rilis GitHub](https://github.com/samuelindra123/lofiloop/releases/latest), lalu jalankan:
+
+```bash
+chmod +x LofiLoop-0.3.0-linux-x86_64.AppImage
+./LofiLoop-0.3.0-linux-x86_64.AppImage
+```
+
+FFmpeg dan FFprobe x86_64 disertakan; pengguna tidak perlu memasang FFmpeg atau mengunduh
+alat saat aplikasi pertama kali dibuka. Untuk pemrosesan melalui CLI, pasang FFmpeg/FFprobe
+di `PATH` atau arahkan `LOFILOOP_FFMPEG_DIR` ke folder keduanya.
+
+AppImage memakai FUSE 2 untuk pemasangan langsung jika runtime distribusi menyediakannya.
+Jika FUSE tidak tersedia, coba mode ekstrak-jalankan:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./LofiLoop-0.3.0-linux-x86_64.AppImage
+```
+
+Mode tersebut mengekstrak paket ke direktori sementara setiap kali dijalankan. Aplikasi
+menulis konfigurasi dan cache ke direktori XDG pengguna, tidak ke mount AppImage.
+
+Persyaratan minimum ini berlaku untuk build yang dikualifikasi CI. Versi WebKitGTK, glibc,
+desktop environment, dan dukungan FUSE pada distribusi lain dapat berbeda.
+
 Installer selalu menyertakan FFmpeg bawaannya dan tidak memeriksa apakah komputermu sudah punya.
 Itu disengaja: versinya jadi bisa dipastikan dan hasilnya seragam antar komputer.
 
@@ -113,13 +146,13 @@ Semua kemampuan aplikasi tersedia di CLI, dan ini jalur tercepat untuk pekerjaan
 
 ```bash
 # Video 1 jam dari klip 10 detik, mempertahankan suara video
-lofiloop-cli.exe --video klip.mp4 --duration 1h --loop 10 -o hasil.mp4
+lofiloop-cli --video klip.mp4 --duration 1h --loop 10 -o hasil.mp4
 
 # Video 3 jam dengan lagu, suara video dimatikan
-lofiloop-cli.exe --video klip.mp4 --audio lagu.mp3 --duration 3h --loop 10 --video-xfade 2 -o hasil.mp4
+lofiloop-cli --video klip.mp4 --audio lagu.mp3 --duration 3h --loop 10 --video-xfade 2 -o hasil.mp4
 
 # Gabung banyak lagu jadi satu berkas dengan transisi 4 detik
-lofiloop-cli.exe --merge "D:\musik\*.mp3" --merge-xfade 4 -o "D:\hasil\gabungan.m4a"
+lofiloop-cli --merge "D:\musik\*.mp3" --merge-xfade 4 -o "D:\hasil\gabungan.m4a"
 ```
 
 ### Opsi penting
@@ -131,10 +164,10 @@ lofiloop-cli.exe --merge "D:\musik\*.mp3" --merge-xfade 4 -o "D:\hasil\gabungan.
 | `--duration` | durasi hasil (`1h`, `90m`, `3600s`) | `1h` |
 | `--loop` | panjang satu putaran video | `10` dtk |
 | `--video-xfade` | crossfade antar putaran video, `0` = potong langsung | `1.0` dtk |
-| `--audio-xfade` | crossfade antar putaran audio | `2.0` dtk |
+| `--audio-xfade` | crossfade antar putaran audio, `0` = potong langsung | `2.0` dtk |
 | `--fade-out` | fade-out di akhir audio | `3.0` dtk |
 | `--policy` | `replace` / `duck` / `keep` suara video | `replace` |
-| `--encoder` | `quality` (libx264) atau `hardware` (h264_qsv) | `quality` |
+| `--encoder` | `quality` (libx264) atau `hardware` (h264_qsv jika tersedia dan uji berhasil; Windows) | `quality` |
 | `--height` | tinggi hasil dalam piksel; lebar mengikuti rasio aspek | ikut sumber |
 | `--fps` | frame per detik hasil | ikut sumber |
 | `--bitrate` | bitrate video | `4M` |
@@ -158,17 +191,16 @@ cukup dorong kode, dan runner yang mengompilasi, menguji, dan membuat installer.
 
 | Pemicu | Yang dijalankan | Hasil |
 |---|---|---|
-| Dorongan ke `main`, atau pull request | `cargo fmt`, `cargo clippy`, `cargo test`, build Vite | status hijau/merah di tab Actions |
-| Tag `v*` | semua di atas, lalu build aplikasi + installer + zip portabel | rilis GitHub dengan berkas terpasang |
+| Pull request atau dorongan ke `main` | Rust Windows/Linux, build frontend, uji multimedia, AppImage dan smoke test desktop | status hijau/merah di tab Actions |
+| Tag `v*` | quality gates, AppImage Linux, installer/ZIP Windows, validasi artefak dan checksum | rilis GitHub dengan berkas terpasang |
 
 ```bash
 git tag v0.1.1
 git push origin v0.1.1
 ```
 
-Tag itu satu-satunya langkah. Runner membuat `LofiLoop-Setup-0.1.1.exe` dan
-`LofiLoop-0.1.1-portable.zip` (aplikasi + FFmpeg di dalamnya), lalu menerbitkan rilis dengan
-catatan yang diambil dari `CHANGELOG.md`.
+Tag itu satu-satunya langkah. Runner membuat AppImage Linux, installer Windows, ZIP portabel,
+dan SHA256SUMS.txt, lalu menerbitkan rilis dengan catatan dari `CHANGELOG.md`.
 
 Tombol **Run workflow** di tab Actions menjalankan pipeline tanpa membuat tag, dan menyimpan
 hasilnya sebagai artifact — berguna untuk mencoba sebelum benar-benar merilis.
@@ -289,7 +321,7 @@ dijalankan lagi. Karena itu pemasangan tetap dilakukan pengguna.
 
 ## Hasil pengukuran
 
-Angka lengkap ada di [docs/benchmark.md](docs/benchmark.md). Laptop uji: Celeron N5000, RAM 3,8 GB.
+Angka lengkap ada di [docs/benchmark.md](docs/benchmark.md). Ini pengukuran historis pada Windows 11, Intel Pentium Silver N5000, RAM 3,8 GB; angka tersebut bukan hasil Linux CI dan bukan pengukuran rilis 0.3.0.
 
 | Skenario | Waktu | Catatan |
 |---|---|---|
