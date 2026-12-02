@@ -415,8 +415,9 @@ try {
     if (error.code !== "ENOENT") throw error;
   }
   results.cancellation.partial_output_removed = true;
-  phase("cancellation passed; capturing state and relaunching application");
-  await driver.takeScreenshot().then((shot) => writeFile(join(artifactDir, "desktop-after-operations.png"), Buffer.from(shot, "base64")));
+  phase("cancellation passed; capturing the desktop before relaunch");
+  captureDesktop("desktop-after-operations.png");
+  phase("post-operation desktop screenshot captured");
 
   phase("closing the packaged application WebDriver session");
   await withTimeout(driver.quit(), 10_000, "first desktop session shutdown");
