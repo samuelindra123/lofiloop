@@ -1,0 +1,178 @@
+---
+import versi from "../data/versi.json";
+
+const rilisLinux = versi.versi.find((rilis) =>
+  rilis.berkas.some((berkas) => berkas.nama.endsWith(".AppImage")),
+);
+const appImage = rilisLinux?.berkas.find((berkas) => berkas.nama.endsWith(".AppImage"));
+---
+
+{rilisLinux && appImage && (
+  <dialog
+    class="pengumuman-linux"
+    aria-labelledby="pengumuman-linux-judul"
+    aria-describedby="pengumuman-linux-ringkasan"
+    data-release-announcement
+    data-announcement-key={`lofiloop-release-announcement-${rilisLinux.tag}`}
+  >
+    <section class="pengumuman-linux-isi">
+      <button class="pengumuman-linux-tutup" type="button" aria-label="Tutup pengumuman">
+        <span aria-hidden="true">×</span>
+      </button>
+
+      <p class="pengumuman-linux-label">Pengumuman rilis <span>{rilisLinux.versi}</span></p>
+      <h2 id="pengumuman-linux-judul">LofiLoop kini tersedia di Linux</h2>
+      <p id="pengumuman-linux-ringkasan" class="pengumuman-linux-ringkasan">
+        Unduh AppImage untuk Linux x86_64. FFmpeg dan FFprobe sudah disertakan, jadi aplikasi siap
+        digunakan tanpa mengunduh alat media saat pertama dibuka.
+      </p>
+
+      <div class="pengumuman-linux-aksi">
+        <a class="tombol tombol-utama" href={appImage.tautan}>Unduh AppImage</a>
+        <a class="pengumuman-linux-rilis" href={rilisLinux.tautan_rilis}>Lihat catatan rilis</a>
+      </div>
+    </section>
+  </dialog>
+)}
+
+<script>
+  const pengumuman = document.querySelector<HTMLDialogElement>("[data-release-announcement]");
+
+  if (pengumuman && typeof pengumuman.showModal === "function") {
+    const kunci = pengumuman.dataset.announcementKey ?? "lofiloop-release-announcement";
+    const tombolTutup = pengumuman.querySelector<HTMLButtonElement>(".pengumuman-linux-tutup");
+    let sudahDitutup = false;
+
+    try {
+      sudahDitutup = localStorage.getItem(kunci) === "tutup";
+    } catch {
+      // Pengumuman tetap bisa ditutup saat penyimpanan browser tidak tersedia.
+    }
+
+    const tandaiSudahDitutup = () => {
+      try {
+        localStorage.setItem(kunci, "tutup");
+      } catch {
+        // Tidak memblokir penutupan pengumuman jika penyimpanan browser diblokir.
+      }
+    };
+
+    pengumuman.addEventListener("close", tandaiSudahDitutup);
+    tombolTutup?.addEventListener("click", () => pengumuman.close());
+    pengumuman.querySelectorAll("a").forEach((tautan) => {
+      tautan.addEventListener("click", tandaiSudahDitutup);
+    });
+    pengumuman.addEventListener("click", (event) => {
+      if (event.target === pengumuman) pengumuman.close();
+    });
+
+    if (!sudahDitutup) {
+      requestAnimationFrame(() => pengumuman.showModal());
+    }
+  }
+</script>
+
+<style>
+  .pengumuman-linux {
+    width: min(92vw, 480px);
+    max-width: none;
+    max-height: min(88vh, 640px);
+    margin: auto;
+    padding: 0;
+    overflow: auto;
+    color: var(--tulang);
+    background: var(--arang-2);
+    border: 1px solid var(--garis-tegas);
+    border-radius: 18px;
+    box-shadow: 0 28px 90px rgb(0 0 0 / 38%);
+  }
+
+  .pengumuman-linux::backdrop {
+    background: rgb(12 10 7 / 72%);
+    backdrop-filter: blur(3px);
+  }
+
+  .pengumuman-linux-isi {
+    position: relative;
+    padding: clamp(1.5rem, 6vw, 2.25rem);
+  }
+
+  .pengumuman-linux-tutup {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    display: grid;
+    width: 2.5rem;
+    height: 2.5rem;
+    place-items: center;
+    padding: 0;
+    color: var(--tulang-redup);
+    background: var(--arang-3);
+    border: 1px solid var(--garis);
+    border-radius: 50%;
+    font: inherit;
+    font-size: 1.5rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .pengumuman-linux-tutup:hover {
+    color: var(--tulang);
+    border-color: var(--kuningan-redup);
+  }
+
+  .pengumuman-linux-label {
+    margin: 0 3rem 1rem 0;
+    color: var(--kuningan);
+    font-size: 0.78rem;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .pengumuman-linux-label span {
+    margin-left: 0.35rem;
+  }
+
+  .pengumuman-linux h2 {
+    margin: 0;
+    color: var(--tulang);
+    font-family: var(--font-judul);
+    font-size: clamp(1.65rem, 6vw, 2.15rem);
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+  }
+
+  .pengumuman-linux-ringkasan {
+    margin: 1rem 0 1.5rem;
+    color: var(--tulang-redup);
+    font-size: 1rem;
+    line-height: 1.65;
+  }
+
+  .pengumuman-linux-aksi {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+  }
+
+  .pengumuman-linux-rilis {
+    color: var(--tulang-redup);
+    font-size: 0.9rem;
+    text-decoration-color: var(--kuningan-redup);
+    text-underline-offset: 0.2em;
+  }
+
+  .pengumuman-linux :focus-visible {
+    outline: 2px solid var(--kuningan);
+    outline-offset: 3px;
+  }
+
+  @media (max-width: 420px) {
+    .pengumuman-linux-aksi {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+  }
+</style>
